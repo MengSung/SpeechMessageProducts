@@ -13,6 +13,7 @@
  * 資源生命週期與驗證：Host 擁有 IDataverseConnectionManager；本類只借用 GoodShepherd2SchedulingCrmLease，
  * lease helper 會在同步 SDK 操作結束或故障時 fault／Dispose。附件以原鍵及 SHA-256 保存狀態，CRM lease 歸還後才
  * 執行私有檔案 I/O，單次本文上限 5 MiB，借用緩衝區清零歸還。保留工作須取得同鍵 CAS 占用才能委派刪除。
+ * 雙投遞進度另由同類別的 D365LeaveProjectionDelivery 以原列版本局部更新，失去租約須先對帳。
  * 合成 SDK 驗證 metadata 守門與租約歸還，交易及資料形狀仍須各自通過驗證及 Published readback。
  */
 using System;
@@ -39,7 +40,7 @@ using ToolUtilityNameSpace.Dataverse;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Leave;
 
 /// <summary>在 goodshepherd20 以短期 lease 執行一筆差勤 Core transaction，所有外部副作用只寫 durable outbox。</summary>
-internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUpload,
+internal sealed partial class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUpload,
     ILeaveAttachmentGrantSource, ILeaveAttachmentRetentionStore
 {
     private const string Product = "GoodShepherd2";
@@ -2136,4 +2137,3 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         }
     }
 }
-
