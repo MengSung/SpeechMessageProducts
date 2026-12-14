@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-017",
+  "workPackage": "G4-3",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_quotaoutbox",
+      "displayName": "門檻待送",
+      "pluralName": "門檻待送",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_monthid",
+          "displayName": "額度月份",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "new_quotamonth",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_threshold",
+          "displayName": "通知門檻",
+          "type": "choice",
+          "phase": 12,
+          "required": true,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "70％"
+            },
+            {
+              "value": 100000001,
+              "label": "90％"
+            }
+          ]
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原操作識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 36
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_quotaoutbox_threshold",
+          "attributes": [
+            "new_tenantid",
+            "new_monthid",
+            "new_threshold"
+          ]
+        }
+      ]
+    },
+    {
+      "logicalName": "new_gs2operationssnapshot",
+      "displayName": "營運快照",
+      "pluralName": "營運快照",
+      "isNew": false,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_platformaccountid",
+          "displayName": "平台帳戶",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2operationssnapshot_platform",
+          "attributes": [
+            "new_platformaccountid"
+          ]
+        }
+      ]
+    }
+  ]
+}

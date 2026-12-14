@@ -165,5 +165,7 @@
   "d365/schema/gs2-20261213-fifth/cr-a-015.schema.json": "CR-A-015 第五批 goodshepherd20 只新增子清冊，限五張新 UserOwned Audit=true 實體的非 Lookup 欄位，來源單與逐欄契約由此檔界定。相依 Lookup／key 維持缺席且 fail closed，待 D365 結構及 adapter 契約另批核實；不含業務資料、連線或憑證。",
   "d365/schema/gs2-20261213-fifth/cr-a-017.schema.json": "CR-A-017 第五批 goodshepherd20 只新增子清冊，限額度 outbox 與營運快照的非 Lookup 欄位；營運快照沿原單指定 OrganizationOwned，其他新表 UserOwned，均依來源單的 Audit／Concurrency／RequiredLevel 契約。相依 Lookup 與 Active key 尚未包含，不含帳務資料或秘密。",
   "d365/schema/gs2-20261213-fifth/cr-b-011.schema.json": "CR-B-011 第五批 goodshepherd20 只新增子清冊，限經文歷史／收據兩表的非 Lookup 欄，另含唯一原操作識別的 Active key。查閱欄、Contact 歷史鍵、權限及保留清理契約均未包含於本批，需另行 Published 驗證。不含經文業務列、Webhook 事件或秘密。",
-  "d365/schema/gs2-20261213-fifth/cr-b-015.schema.json": "CR-B-015 第五批 goodshepherd20 只新增子清冊，限關懷派送 outbox 新表及非 Lookup 欄。原事件及教會／接收者等查閱欄、Active key 與 F4 權威仍未包含，須待來源單及 adapter gate 核實後另批套用。本檔不含會友資料、推播內容、連線或憑證。"
+  "d365/schema/gs2-20261213-fifth/cr-b-015.schema.json": "CR-B-015 第五批 goodshepherd20 只新增子清冊，限關懷派送 outbox 新表及非 Lookup 欄。原事件及教會／接收者等查閱欄、Active key 與 F4 權威仍未包含，須待來源單及 adapter gate 核實後另批套用。本檔不含會友資料、推播內容、連線或憑證。",
+  "d365/schema/gs2-20261214-lookup/cr-a-010.schema.json": "CR-A-010 原始完整候選的當輪限定複本，保留來源單號與完整 Lookup／鍵契約，供本輪以 goodshepherd20 Published metadata 做離線 plan 和重播。2026-12-14 plan 為零操作，禁止把本複本當作缺項證據或重套授權；收到具名新來源後才重新規劃。僅含結構宣告，不含業務資料、連線或憑證。",
+  "d365/schema/gs2-20261214-lookup/cr-a-017.schema.json": "CR-A-017 原始完整候選的當輪限定複本，保留來源單號與完整 Lookup／鍵契約，供本輪以 goodshepherd20 Published metadata 做離線 plan 和重播。2026-12-14 plan 為零操作，禁止把本複本當作缺項證據或重套授權；收到具名新來源後才重新規劃。僅含結構宣告，不含業務資料、連線或憑證。"
 }

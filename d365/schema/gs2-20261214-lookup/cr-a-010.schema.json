@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-010",
+  "workPackage": "G2-6",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_gs2offeringintent",
+      "displayName": "奉獻付款原意圖",
+      "pluralName": "奉獻付款原意圖",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "會友",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_offeringcategoryid",
+          "displayName": "奉獻類別",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "new_offeringcategory",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_previousintentid",
+          "displayName": "上次原案",
+          "type": "lookup",
+          "phase": 12,
+          "required": false,
+          "target": "new_gs2offeringintent",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_feeid",
+          "displayName": "原收費單",
+          "type": "lookup",
+          "phase": 12,
+          "required": false,
+          "target": "new_fee",
+          "cascadeMerge": "NoCascade"
+        }
+      ],
+      "keys": []
+    },
+    {
+      "logicalName": "new_gs2offeringcashdraft",
+      "displayName": "奉獻代登草稿",
+      "pluralName": "奉獻代登草稿",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_actorcontactid",
+          "displayName": "代登人",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_donorcontactid",
+          "displayName": "奉獻人",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_offeringcategoryid",
+          "displayName": "奉獻類別",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "new_offeringcategory",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_operationid",
+          "displayName": "原操作識別",
+          "type": "string",
+          "phase": 12,
+          "required": true,
+          "maxLength": 36
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2offeringcashdraft_operation",
+          "attributes": [
+            "new_tenantid",
+            "new_operationid"
+          ]
+        }
+      ]
+    }
+  ]
+}
