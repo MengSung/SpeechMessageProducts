@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+派送層級的選項集合依 CR-B-015 逐碼核對，讀寫共用封閉映射，拒絕不明受眾。
 目的與定位：G2-3 關懷 D365 介接的固定 goodshepherd20 結構守門，提供核心任務／結果、outbox 投遞及建立所需週快照的分層檢查，供資料來源與交易 adapter 在資料列存取前呼叫。
 主要功能與流程：以單次 Host 擁有的 Dataverse lease 驗 WhoAmI 組織，再以 RetrieveAsIfPublished=false 讀取
 new_caretask、new_carelog、new_caredeliveryoutbox、new_pastoralnode 與 G2-2 週快照。檢查正式主鍵、versionnumber、樂觀並行、
@@ -10,6 +11,7 @@ new_caretask、new_carelog、new_caredeliveryoutbox、new_pastoralnode 與 G2-2 
 本檔絕不呼叫 Create／Update；後續正式 adapter 必須在 capability 成功且有經核定 CareLog 對帳鍵後另行實作，
 並由 F4/HTTP Host 擁有租約逾時、取消、排空與告警。合成 SDK 測試只驗離線候選守門，不代表實機讀回。
 */
+using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -17,6 +19,28 @@ using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using ToolUtilityNameSpace.Dataverse;
 
 namespace SpeechMessageProducts.GoodShepherd2.Web.Care;
+
+/// <summary>CR-B-015 派送列與核心任務層級間的純值轉換，未知碼不得推定為任何接手角色。</summary>
+internal static class CareDeliveryLevel
+{
+    /// <summary>交易建立與原事件對帳使用同一組已發布選項，任務本身的整數欄不經此轉換。</summary>
+    internal static int Encode(CareEscalationLevel level) => level switch
+    {
+        CareEscalationLevel.Group => 100000000,
+        CareEscalationLevel.Area => 100000001,
+        CareEscalationLevel.Pastor => 100000002,
+        _ => throw new InvalidOperationException("關懷派送層級無法編碼。")
+    };
+
+    /// <summary>只接受已發布的三個選項，防止誤用任務整數或增設的未知選項造成越權派送。</summary>
+    internal static CareEscalationLevel Decode(int value) => value switch
+    {
+        100000000 => CareEscalationLevel.Group,
+        100000001 => CareEscalationLevel.Area,
+        100000002 => CareEscalationLevel.Pastor,
+        _ => throw new InvalidOperationException("關懷派送層級選項不符。")
+    };
+}
 
 /// <summary>Care 的唯讀 D365 候選結構 gate。通過只代表形狀相符，不提供資料列讀寫或 Host 啟用授權。</summary>
 internal static class D365CareSchemaCapability
@@ -225,8 +249,10 @@ internal static class D365CareSchemaCapability
         RequireLookup(outbox, "new_recipientcontactid", "contact", blockers);
         RequireString(outbox, "new_channelkey", 20, blockers);
         RequireString(outbox, "new_liffid", 128, blockers);
-        if (!HasAttribute<PicklistAttributeMetadata>(outbox, "new_level"))
-            blockers.Add($"{OutboxTable}.new_level 必須為 Choice");
+        var levels = outbox.Attributes?.Where(field => field.LogicalName == "new_level").Take(2).ToArray();
+        if (levels is not [PicklistAttributeMetadata { OptionSet: { IsGlobal: false, Options: { Count: 3 } options } }] ||
+            options.Select(option => option?.Value).Order().ToArray() is not [100000000, 100000001, 100000002])
+            blockers.Add($"{OutboxTable}.new_level 必須為小組、區域、牧者三碼局部 Choice");
     }
 
     /// <summary>原牧養節點不得透過刪除或合併父列而改寫歷史任務的歸屬。</summary>
@@ -255,12 +281,6 @@ internal static class D365CareSchemaCapability
         if (matches is not [LookupAttributeMetadata { Targets: { Length: 1 } targets }] || targets[0] != target)
             blockers.Add($"{OutboxTable}.{field} 必須為 Lookup({target})");
     }
-
-    /// <summary>單一欄位須是唯一指定的 SDK metadata 型別。</summary>
-    private static bool HasAttribute<T>(EntityMetadata metadata, string field) where T : AttributeMetadata =>
-        metadata.Attributes is { } attributes &&
-        attributes.Count(attribute => attribute.LogicalName == field && attribute is T) == 1 &&
-        attributes.Count(attribute => attribute.LogicalName == field) == 1;
 
     /// <summary>原操作欄與交易入口共用已發布限制，避免空值繞過唯一鍵及重送對帳。</summary>
     internal static bool IsRequiredOperationId(AttributeMetadata? field) =>

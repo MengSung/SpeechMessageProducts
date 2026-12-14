@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+原派送意圖核對使用正式 Choice 編碼，避免錯將任務整數當成同一層級的有效回執。
 目的與定位：G2-3 關懷任務之【暫定】原子交易候選組裝器，將 CareTask、CareLog、授權 fencing 與 F4 durable outbox
 按單一 Dataverse ExecuteTransactionRequest 排列，供離線測試及日後核定後的資料 owner 重用。
 主要功能與流程：新任務候選先放入 Contact 原小組、現任小組長與關懷功能權限的 RowVersion fencing，接續建立具正式業務鍵與
@@ -294,7 +295,7 @@ internal static class D365CareTransactionCandidates
             !MatchesLookup(row, "new_recipientcontactid", "contact", command.Delivery.Recipient.ContactId) ||
             row.GetAttributeValue<string>("new_channelkey") != candidate.ChannelKey ||
             row.GetAttributeValue<string>("new_liffid") != candidate.LiffId ||
-            row.GetAttributeValue<OptionSetValue>("new_level")?.Value != (int)command.Delivery.Level)
+            row.GetAttributeValue<OptionSetValue>("new_level")?.Value != CareDeliveryLevel.Encode(command.Delivery.Level))
             throw InvalidCandidate();
     }
 
