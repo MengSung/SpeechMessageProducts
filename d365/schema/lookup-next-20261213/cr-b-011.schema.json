@@ -35,9 +35,35 @@
           "phase": 12,
           "required": true,
           "maxLength": 4000
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "會友",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2versehistory_contact",
+          "attributes": [
+            "new_tenantid",
+            "new_contactid"
+          ]
+        }
+      ]
     },
     {
       "logicalName": "new_gs2versereceipt",
@@ -90,6 +116,42 @@
           "required": true,
           "behavior": "UserLocal",
           "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "account",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_contactid",
+          "displayName": "會友",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "contact",
+          "cascadeMerge": "Cascade"
+        },
+        {
+          "logicalName": "new_channelid",
+          "displayName": "原頻道",
+          "type": "lookup",
+          "phase": 12,
+          "required": true,
+          "target": "new_linechannel",
+          "cascadeMerge": "NoCascade"
+        },
+        {
+          "logicalName": "new_verseid",
+          "displayName": "經文",
+          "type": "lookup",
+          "phase": 12,
+          "required": false,
+          "target": "new_verse",
+          "cascadeMerge": "NoCascade"
         }
       ],
       "keys": [
