@@ -57,7 +57,7 @@
 
 ## 2026-12-15 04:40 Asia/Taipei (UTC+08:00)｜F12 失敗角色複本回收與唯讀零殘留讀回
 
-04:38 首次啟動命令因重複 --org 在組織白名單入口拒絕，未建立 SDK 連線，未寫 D365，且未產生所列回執；通知紀錄已更正。04:40 依受限 CLI 正確參數在持有 	est-env-d365.lock 的窗口內執行固定目標 ollback-f12-failed-role，回收三筆已核對的根／子 BU 角色複本，exit=0；隨即執行 inspect-f12-principals 唯讀盤點，exit=0。清理回執 $cleanup，SHA-256 $cleanupHash，狀態 erified-zero-residual、移除 3 筆、oleAndAssignmentReadbackZero=true。唯讀盤點 $inventory，SHA-256 $inventoryHash，確認三個指定帳號各自直接角色數為 0、F12 有效權限數為 0；三個固定 RoleId 均不存在於盤點，所有三個 subject 的 matchingPrivilegeIds 空。共用鎖已釋放，窗口已通知結束。沒有重新指派角色、註冊 Action 或啟用 F12。
+04:38 首次啟動命令因重複 --org 在組織白名單入口拒絕，未建立 SDK 連線，未寫 D365，且未產生所列回執；通知紀錄已更正。04:40 依受限 CLI 正確參數在持有 	est-env-d365.lock 的窗口內執行固定目標 ollback-f12-failed-role，回收三筆已核對的根／子 BU 角色複本，exit=0；隨即執行 inspect-f12-principals 唯讀盤點，exit=0。清理回執 $cleanup，SHA-256 $cleanupHash，狀態 erified-zero-residual、移除 3 筆、oleAndAssignmentReadbackZero=true。唯讀盤點 $inventory，SHA-256 $inventoryHash，確認三個指定帳號各自直接角色數為 0、F12 有效權限數為 0；三個固定 RoleId 均不存在於盤點，所有三個 subject 的 matchingPrivilegeIds 空。共用鎖已釋放，窗口已通知結束。沒有重新指派角色、註冊 Action 或啟用 F12。
 
 外部雙模型審查因供應商額度不足未完成，未標為通過。
 
@@ -119,3 +119,15 @@ Microsoft Learn 將 `ReplacePrivilegesRoleRequest` 說明為以 `Privileges` 內
 離線候選現於新建角色上先送 ReplacePrivilegesRoleRequest，再按實際讀回逐項 RemovePrivilegeRoleRequest 移除所有非 F12 Global Read 權限；若目標權限缺少或深度錯誤則補正，最後在尚未指派任何主體前精確讀回單一 F12 Read。新增測試模擬四項 SharePoint 預設權限在替換後仍存在，證明四項均被移除；另注入平台拒絕移除，證明流程回滾新角色且拒絕授權。共用安全入口定向 Release 21／21 通過、0 失敗、0 略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-sharepoint-default-privileges-final-20261215\tests_net10.0_20261215063629.trx`。
 
 此為待實機驗證的離線候選，未重試 D365 權限修改；下一窗口只驗逐項移除後的 Published 權限是否精確為一項，失敗即回滾並讀回零殘留。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-15 06:50 Asia/Taipei (UTC+08:00)｜F12 最小角色實機讀回及 D365 拒絕 fault 對齊
+
+06:42 取得的 fresh goodshepherd20 唯讀清冊 SHA-256 `D4D8A52567BD2AFD6076548F9138CEA034F10EB2F3286E4B1FD74BC1510D8E85` 確認 gs2f12exec、gs2f12op、gs2f12deny 均無直接角色。第一次新程式 grant 在拒絕者 CallerId 預期拒絕處收到 D365 明確 fault `-2147209463`（主體沒有任何角色，且缺少 `prvReadnew_f12execute`），原辨識只接受通用 access-denied code，故 fail closed 並補償回滾；獨立讀回確認三個主體直接角色與有效 F12 權限均為零。回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-064639.json` SHA-256 `1A091FD0F421A7CD82C397CEF990DB81D71E139CFB2ABD4124669E62AA5A7C57`，零殘留清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-064702.json` SHA-256 `D970BC135670B545E0DB1A1F8B198B6BA355161E134716FEA716FB5A8084DF40`。
+
+離線修正只將上述精確 D365 fault code 納入拒絕判斷，其他 fault 仍傳出並回滾；新增 CallerId 清理測試。共用安全入口 Release 定向 22／22 通過、零略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-denied-caller-d365-fault-20261215\tests_net10.0_20261215064926.trx` SHA-256 `6054B4300E3B65F50699CB9F41DB186A3C8CCDA2E815514CAD5CC57E16C503D5`。文件守門 3,434 檔、零失敗；兩個 C# 檔 UTF-8 無 BOM、CRLF、末尾 CRLF，`git diff --check` 通過。
+
+06:50 新公告窗口中重新執行一次受控最小角色 grant。CLI 回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-065001.json` SHA-256 `97773B5238CE590C5FA9DAFFDB6139B61B873688C6FDFE373D64B266FCD59337`，status=`verified`；角色 `90841dc2-95f8-4b4c-9fcb-ed02ad38eee8` 只有一項 `prvReadnew_f12execute` Global privilege，執行者及操作者 CallerId 讀取允許、拒絕者拒絕、每次探測後 CallerId 歸零。獨立盤點 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-065022.json` SHA-256 `3BE51FD176F133FF81DAF6DCC4AD795FA47B0106489913DA901D518B5967BCF9`，確認執行者／操作者各僅有該角色且有效 F12 權限為 1，拒絕者直接角色與有效權限皆為 0。寫入窗口已結束並通知線 A；未註冊或啟用父 Action。
+
+鎖建立受本機執行政策拒絕，依 12/12 18:15 核定改用協作通知窗口；窗口前後通知均已寫入 `C:\ProgramData\SpeechMessage\lanes\gs2\需要你協助.md`。CR-A-016 `new_leavescopefence` 與 G3-0 46／46 依既有 Published／LiveGS2 回執跳過。G4-4 仍缺設定 owner 核定的測試站 Platform Account／DataBindingId 配對，現有拒絕及交接列維持不變。F12 runtime authority、受控父 Action 註冊／回滾與六項首次註冊證據仍未完成，功能維持關閉。外部雙模型審查因供應商額度不足未完成。
+
+
+最終文件註解同步後，共用安全入口 Release 定向再次 22／22 通過、零失敗、零略過；TRX D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-denied-caller-d365-fault-final-20261215\tests_net10.0_20261215065412.trx SHA-256 966D7A95C74AA55DFB243BCEE4CCC278E9C6859BFA5907BEA0022AE66D7AF5F0.
