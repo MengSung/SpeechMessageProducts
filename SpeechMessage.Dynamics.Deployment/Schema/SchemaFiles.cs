@@ -31,6 +31,7 @@
  * 新實體可篩選系統使用中狀態，G2 期限比較僅允許核定欄位，並對本年度運算子拒絕值參數。
  * 表單 manifest 僅由 layers.json 的已選 layer 載入一次，完整組合後限定新實體與其 phase 內欄位；空forms不輸出，維持既有canonical hash。
  * 非教會產品即使誤載了平台內的教會實體仍會拒絕，隔離不只依賴設定檔目前剛好正確。
+ * 第 11 階段歷史讀回限兩端原始位元組符合封存雜湊，沿用同一串流的有界解析。
  * Hash 與 HashValue 對已辨識的純結構計算 SHA-256；它們用於完整性與漂移檢查，不代表使用者授權。
  * WriteNew 與 WritePlanMarkdown 共用 WriteContent，以 UTF-8 無 BOM、CRLF 輸出，最多 100 MiB。
  *
@@ -426,6 +427,14 @@ internal static class SchemaFiles
 
     /// <summary>受限接續作業讀原始完整before，最多100MiB與同一JSON深度；語意必須由原plan完整hash重新驗證，不把任意snapshot當授權。</summary>
     internal static SchemaSnapshot ReadBeforeSnapshot(string path) => Read<SchemaSnapshot>(path, 100 * 1024 * 1024);
+
+    /// <summary>
+    /// 只為歷史驗收重播週快照上線前的原配對。前檔摘要取自 12 月 6 日 verification.json，
+    /// 後檔取自 12 月 7 日續作 after.sha256。摘要只識別原件，不提供部署授權。
+    /// </summary>
+    internal static (SchemaSnapshot Before, SchemaSnapshot After) ReadOriginalPhase11Pair(string before, string after) =>
+        (Read<SchemaSnapshot>(before, 100 * 1024 * 1024, "B230867722540151C6DAD53F7C58E27581C3605DDF01055D0A0A7758756DEE36"),
+         Read<SchemaSnapshot>(after, 100 * 1024 * 1024, "FB2FA29A26129601425B34AA8F43C37AFF638DE1F915D9DB3FA754CF37BD05CD"));
 
     /// <summary>只讀repo內固定P1-12合成fixture，使用相同嚴格JSON／4KiB預算；固定key及文化不可改成其他業務資料。</summary>
     internal static string ReadAcceptanceText(string path)

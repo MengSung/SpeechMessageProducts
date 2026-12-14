@@ -6,6 +6,7 @@
  * 22 張新表及 6 份非預設檢視。SchemaPlanner 先核對已知測試複本的 G2 結構，
  * 確保本階段不會替前期新增解決方案、表或查閱目標。一般 G3 批次需要完整五張 G2 表；
  * 獨立 CR-A-011 只依賴先前四張表及既有鍵，G2-2 週快照可存在或缺席。
+ * 純規劃可重播週快照上線前四個完整投影指紋及已核對取樣的子投影，現場寫入前仍須獨立核對五表。
  * 輸入只含清單或唯讀純值快照。
  * 使用邊界與維護：結構只能變更本次新表。已有同名表需要寫入或補納入時停下並另行核對，
  * 不能把中斷作業原樣重送。已核定樣本續作另在首寫前核對每個欄的服務端參照形狀，
@@ -126,6 +127,32 @@ internal static class G3ProductPhase
             return target is not null && target.Fields.Any(primary => primary.LogicalName == target.PrimaryName &&
                 primary.Type == "string" && primary.MaxLength == length);
         }
+    }
+
+    /// <summary>
+    /// 12 月 6 至 7 日的原案、日期欄取樣、行事曆建表及補欄投影早於週快照。
+    /// 純規劃只辨識四個完整投影，或從已驗原計畫衍生的取樣結果。子投影仍須逐項比對剩餘操作。
+    /// 一般驗收及現場寫入前仍走五表檢查。
+    /// </summary>
+    private static bool HistoricalProjection(string fingerprint) => fingerprint is
+        "49722313E1D98DD90616DE12FFA403208AE9BCE57528D5C1EA8AB2FE4E113ABE" or
+        "3DF0372EA51DB4DAE5DC0814498730CCD6663660A113DE896FCBE2FC7D0DA580" or
+        "10480B6FD35DDE9C1F6B91EA3AAB9A291FE86D47F24A92BC93036396CFDC0448" or
+        "58D4C78B50CAB4801907BC3DCFAF7C832EAF98881D5395A0C885A9B2158F238A";
+
+    /// <summary>僅在取樣專用接點傳入原計畫，要求正式組織相同、摘要自洽且源自固定封存。</summary>
+    internal static void RequirePlanningBaseline(SchemaSnapshot snapshot, SchemaPlan? source = null)
+    {
+        if (!snapshot.Entities.Any(entity => entity.LogicalName == "new_gs2weeklysnapshot") &&
+            (HistoricalProjection(SchemaFiles.HashValue(snapshot)) ||
+             source is not null && source.OrganizationId == snapshot.OrganizationId &&
+             source.Organization == snapshot.Organization && HistoricalProjection(source.Fingerprint) &&
+             source.Sha256 == SchemaFiles.HashValue(source with { Sha256 = "" })))
+        {
+            RequireBaseline(snapshot, requireWeeklySnapshot: false);
+            return;
+        }
+        RequireBaseline(snapshot);
     }
 
     /// <summary>一般 G3 階段要求完整 G2 五表及 G3 查閱目標，維持工作包順序的前置條件。</summary>

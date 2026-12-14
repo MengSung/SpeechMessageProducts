@@ -14,6 +14,7 @@
  * 只保留既有不可變 owner，不重建、不改 owner，新組織仍依 UserOwned 建立；所有其他功能約束維持精確比對。
  * G2 補鍵前計畫須有原 solution。完整產品批次另檢查核定的複本 GUID、六個待建鍵欄與查閱目標。
  * CX-017 鎖定測試複本的正式中繼資料與只新增元件，既有 Contact 等值比對另要求新欄明確開啟稽核。
+ * 純規劃允許比對固定歷史指紋及兩種核實原件的取樣子投影，不能由此取得目前寫入資格。
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
  * CX-034 的唯讀及合批規劃都要求原帳戶雙鍵與並行能力，合批另核固定來源。
@@ -152,7 +153,7 @@ internal static class SchemaPlanner
             sample.LogicalName != G3DateOnlySampling.Table || sample.Id != tableId)
             throw InvalidG3Remaining();
 
-        var remaining = CreateCore(definition, metadata, createdUtc, OrganizationCatalog.LoadDefault(), afterVerifiedG3Sample: true);
+        var remaining = CreateCore(definition, metadata, createdUtc, OrganizationCatalog.LoadDefault(), afterVerifiedG3Sample: true, sampleSource: original.Plan);
         var originalRemaining = original.Plan.Operations.Where(operation => !SatisfiedByG3Sample(operation));
         if (remaining.PendingKeys.Count != 0 ||
             !remaining.Operations.OrderBy(OperationIdentity, StringComparer.Ordinal).SequenceEqual(originalRemaining.OrderBy(OperationIdentity, StringComparer.Ordinal)) ||
@@ -184,7 +185,7 @@ internal static class SchemaPlanner
         var root = snapshot.Components.SingleOrDefault(component => component.Type == 1 && component.ObjectId == calendarTableId)
             ?? throw InvalidG3Remaining();
         var expected = G3CalendarSamplingPlan.ExpectedRemaining(original, calendarTableId, root, columnCaptured);
-        var actual = CreateCore(definition, snapshot, original.CreatedUtc, catalog, afterVerifiedG3Sample: true);
+        var actual = CreateCore(definition, snapshot, original.CreatedUtc, catalog, afterVerifiedG3Sample: true, sampleSource: original);
         if (actual.SchemaHash != original.SchemaHash || actual.PendingKeys.Count != 0 ||
             !actual.Operations.SequenceEqual(expected))
             throw InvalidG3Remaining();
@@ -207,7 +208,7 @@ internal static class SchemaPlanner
 
     /// <summary>共用差分仍完整驗 schema 與正式元件。單次取樣接點另逐筆證明剩餘操作與原計畫相同。</summary>
     private static SchemaPlan CreateCore(SchemaDefinition definition, SchemaSnapshot snapshot, DateTimeOffset createdUtc,
-        OrganizationCatalog catalog, bool afterVerifiedG3Sample, string? fingerprint = null)
+        OrganizationCatalog catalog, bool afterVerifiedG3Sample, string? fingerprint = null, SchemaPlan? sampleSource = null)
     {
         SchemaFiles.Validate(definition);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -221,7 +222,7 @@ internal static class SchemaPlanner
         if (definition.PhaseScope == G2ProductPhase.Option) G2ProductPhase.RequireBaseline(snapshot);
         if (definition.PhaseScope == F12ReservationSchema.Option || definition.ChangeOrderId == F12ReservationSchema.Source)
             F12ReservationSchema.RequireBaseline(snapshot);
-        if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequireBaseline(snapshot);
+        if (definition.PhaseScope == G3ProductPhase.Option) G3ProductPhase.RequirePlanningBaseline(snapshot, sampleSource);
         if (definition.PhaseScope == G3VenueBookingChangeOrder.Scope)
             G3VenueBookingChangeOrder.RequireBaseline(definition, snapshot);
         if (definition.PhaseScope == G3LeaveChangeOrder.Scope)

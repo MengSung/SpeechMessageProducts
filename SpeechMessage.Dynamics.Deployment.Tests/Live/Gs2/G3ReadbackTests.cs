@@ -10,6 +10,7 @@
  * 唯讀 SDK 驗證需顯式選取 G3-0，由配置擁有者、三分鐘期限及工具自身租約釋放；
  * 不保存連線、個資與測試業務列，也不建立種子、資料列、背景作業或其他資源。
  * 驗證斷言包含合成的錯誤組織、缺前期表、目標表數及只新增操作，避免把離線證據冒稱實機讀回。
+ * 週快照推出前的兩份原件須同時符合固定雜湊，沿原四表契約驗收。其他輸入須通過目前五表基線。
  * 原始前檔以同組織已發布 SDK 讀回的正式表 GUID 和物件型別碼驗原生增量。
  * 續作前檔須重播機器封存的原樣本與正式 ID；只允許該樣本補四欄及核定的查閱衍生欄。
  */
@@ -33,6 +34,18 @@ public sealed class G3PriorExportFactAttribute : FactAttribute
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_PRIOR_EXPORT")))
             Skip = "The G3 candidate plan requires the locally preserved G2 export.";
+    }
+}
+
+/// <summary>歷史匯出重播獨立選取，避免要求一般規劃測試提供另一階段的檔案。</summary>
+public sealed class G3HistoricalPairFactAttribute : FactAttribute
+{
+    /// <summary>任一端已指定時即執行，缺另一端由測試明確拒絕。</summary>
+    public G3HistoricalPairFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_HISTORICAL_BEFORE")) &&
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GS2_G3_HISTORICAL_AFTER")))
+            Skip = "Historical phase 11 replay requires paired local exports.";
     }
 }
 
@@ -115,10 +128,7 @@ public sealed class G3ReadbackTests(ITestOutputHelper output)
         var afterPath = RequiredPath("GS2_D365_EXPORT_AFTER");
         Assert.False(Path.GetFullPath(beforePath).Equals(Path.GetFullPath(afterPath),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
-        var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
-        var after = SchemaFiles.ReadBeforeSnapshot(afterPath);
-        G3ProductPhase.RequireBaseline(before);
-        G3ProductPhase.RequireBaseline(after);
+        var (before, after) = ReadPhasePair(beforePath, afterPath);
         var root = DeploymentCli.FindRepositoryRoot();
         var definition = SchemaFiles.LoadG3ProductPhase(root);
         Guid? sampledTableId = null;
@@ -164,6 +174,50 @@ public sealed class G3ReadbackTests(ITestOutputHelper output)
                 Assert.Equal(key.Attributes.Order(StringComparer.Ordinal), published.Attributes.Order(StringComparer.Ordinal));
             }
         }
+    }
+
+    /// <summary>
+    /// 明示提供歷史兩端時才離線驗證。整對顛倒、單端重複皆須拒絕；
+    /// 正向資料另核對全部既有正式識別及階段二十二表。此測試不建立 SDK 連線。
+    /// </summary>
+    [G3HistoricalPairFact]
+    public void HistoricalPhasePairIsBoundToBothOriginalExports()
+    {
+        var beforePath = RequiredPath("GS2_G3_HISTORICAL_BEFORE");
+        var afterPath = Environment.GetEnvironmentVariable("GS2_G3_HISTORICAL_AFTER");
+        if (string.IsNullOrWhiteSpace(afterPath))
+            throw new InvalidDataException("Missing paired historical export.");
+        var pair = ReadPhasePair(beforePath, afterPath);
+        G3ProductPhase.RequirePlanningBaseline(pair.Before);
+        Assert.Throws<InvalidDataException>(() => G3ProductPhase.RequireBaseline(pair.Before));
+        Assert.Throws<InvalidDataException>(() => G3ProductPhase.RequirePlanningBaseline(
+            pair.Before with { Version = "unexpected" }));
+        SchemaAddOnlyReadbackTests.Compare(pair.Before, pair.After);
+        Assert.Equal(22, pair.After.Entities.Count - pair.Before.Entities.Count);
+        Assert.Throws<InvalidDataException>(() => ReadPhasePair(beforePath, beforePath));
+        Assert.Throws<InvalidDataException>(() => ReadPhasePair(afterPath, beforePath));
+    }
+
+    /// <summary>
+    /// 只有 12 月 6 日取樣前至 7 日完工的原始配對早於週快照。
+    /// 固定兩端原件並驗證當時四表及所有前置鍵；目前部署及其他配對仍須五表。
+    /// 兩個檔案各由同一個限量串流先比對摘要再解析，防止中途換檔。
+    /// </summary>
+    internal static (SchemaSnapshot Before, SchemaSnapshot After) ReadPhasePair(string beforePath, string afterPath)
+    {
+        var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
+        var after = SchemaFiles.ReadBeforeSnapshot(afterPath);
+        if (before.Entities.Any(table => table.LogicalName == "new_gs2weeklysnapshot"))
+        {
+            G3ProductPhase.RequireBaseline(before);
+            G3ProductPhase.RequireBaseline(after);
+            return (before, after);
+        }
+
+        var original = SchemaFiles.ReadOriginalPhase11Pair(beforePath, afterPath);
+        G3ProductPhase.RequireCrA011Baseline(original.Before);
+        G3ProductPhase.RequireCrA011Baseline(original.After);
+        return original;
     }
 
     /// <summary>
