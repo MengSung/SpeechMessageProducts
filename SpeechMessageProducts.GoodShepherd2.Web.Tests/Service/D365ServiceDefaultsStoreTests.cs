@@ -383,14 +383,14 @@ public sealed class D365ServiceDefaultsStoreTests
                     Picklist("new_isactive", [100000000, 100000001])
                 ]);
                 keyName = "new_ak_servicerole";
-                keyFields = ["new_tenantid", "new_code"];
+                keyFields = ["new_code", "new_tenantid"];
             }
             else if (table == "new_conflictgroup")
             {
                 attributes.Add(new StringAttributeMetadata { LogicalName = "new_code", MaxLength = 50, RequiredLevel = required });
                 attributes.Add(Picklist("new_level", [100000000, 100000001]));
                 keyName = "new_ak_conflictgroup";
-                keyFields = ["new_tenantid", "new_code"];
+                keyFields = ["new_code", "new_tenantid"];
             }
             else
             {

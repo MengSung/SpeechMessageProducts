@@ -41,9 +41,9 @@ internal static class D365ServiceDefaultsSchemaCapability
             {
                 var missing = new List<string>();
                 Validate(ReadPublished(service, "new_servicerole"), "new_servicerole", "new_serviceroleid",
-                    "new_ak_servicerole", ["new_tenantid", "new_code"], missing, serviceRole: true);
+                    "new_ak_servicerole", ["new_code", "new_tenantid"], missing, serviceRole: true);
                 Validate(ReadPublished(service, "new_conflictgroup"), "new_conflictgroup", "new_conflictgroupid",
-                    "new_ak_conflictgroup", ["new_tenantid", "new_code"], missing, conflictGroup: true);
+                    "new_ak_conflictgroup", ["new_code", "new_tenantid"], missing, conflictGroup: true);
                 Validate(ReadPublished(service, "new_conflictmember"), "new_conflictmember", "new_conflictmemberid",
                     "new_ak_conflictmember", ["new_conflictgroupid", "new_serviceroleid"], missing, conflictMember: true);
                 return (IReadOnlyList<string>)Array.AsReadOnly(missing.OrderBy(value => value, StringComparer.Ordinal).ToArray());
