@@ -1,4 +1,5 @@
 {
+  "d365/schema/cr-a-022-trial-restore-event.schema.json": "CR-A-022 在 goodshepherd20 試用占用表增加選填恢復事件查閱及防重唯一鍵。部署器按原始快照驗證目標、稽核與 Active 狀態。既有空值保留，實際入帳的教會與世代、期限及同交易權威由結算端驗證，清冊只含結構。",
   "d365/schema/cr-b-008-service-receipt.schema.json": "CR-B-008 限 goodshepherd20 的服事邀請事件收據清冊。部署器以當輪結構比對名額、候選與教會關聯、事件唯一鍵及同列新邀請意圖，逐欄驗證 Published。由線 B 在同交易確認名額版次及原事件權威，清冊不含憑證、業務列或派送程式。",
   "d365/schema/lookup-next-20261213/cr-a-010.schema.json": "本檔是 CR-A-010 的保留限定來源複本，供線 C 以 goodshepherd20 同一 Published metadata 執行合批 plan／verify 並維持逐單來源追溯。它不代表新的核定或 Published 狀態，須依原變更單及每輪新匯出重規劃；本次 2026-12-13 線上 plan 0 操作，因此不套用。核對原來源時參考 d365/schema/cr-a-010.schema.json。JSON 僅含 schema 定義，不含業務列、連線或憑證。",
   "d365/schema/lookup-next-20261213/cr-a-011.schema.json": "本檔是 CR-A-011 的保留限定來源複本，供線 C 以 goodshepherd20 同一 Published metadata 執行合批 plan／verify 並維持逐單來源追溯。它不代表新的核定或 Published 狀態，須依原變更單及每輪新匯出重規劃；本次 2026-12-13 線上 plan 0 操作，因此不套用。核對原來源時參考 d365/schema/cr-a-011.schema.json。JSON 僅含 schema 定義，不含業務列、連線或憑證。",
