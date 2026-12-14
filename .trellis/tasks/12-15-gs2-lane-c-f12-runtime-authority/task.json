@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "角色關聯 Guid／EntityReference 讀回修正與四個固定失敗角色清理路徑已通過 18／18 定向離線測試。2026-12-15 05:35 D365 嘗試留下執行者一筆 F12 Read 角色，窗口已結束並登記，待新窗口精確回收及零殘留讀回。runtime authority／父 Action 註冊仍待進行。外部雙模型審查因額度不足未完成。",
+  "notes": "Guid／EntityReference Lookup 讀回、具名拒絕診斷及四個固定失敗角色清理已通過 20／20 定向離線測試。05:35、05:57 的 D365 grant 嘗試均已回滾並獨立讀回三主體零角色／零有效 F12 權限。下一次寫入前須以具名診斷繼續查明 readback-denied-role。runtime authority／父 Action 註冊仍待進行。外部雙模型審查因額度不足未完成。",
   "meta": {}
 }

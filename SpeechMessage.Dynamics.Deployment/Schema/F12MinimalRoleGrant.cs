@@ -155,10 +155,20 @@ internal static class F12MinimalRoleGrant
             var operatorRoleAssigned = ReadUserRoleIds(service, operatorPrincipal.UserId, ct).Contains(roleId);
             attempt.Mark("readback-denied-role", "RetrieveMultiple");
             var deniedRoleAssigned = ReadUserRoleIds(service, denied.UserId, ct).Contains(roleId);
-            if (!IsExactPrivilege(finalPrivileges, privilege.Id) ||
-                finalExecutor != PrivilegeDepth.Global || finalOperator != PrivilegeDepth.Global ||
-                finalDenied is not null || !executorRoleAssigned || !operatorRoleAssigned || deniedRoleAssigned)
-                throw Invalid();
+            if (!IsExactPrivilege(finalPrivileges, privilege.Id))
+                throw Invalid("final-role-privilege-set-mismatch");
+            if (finalExecutor != PrivilegeDepth.Global)
+                throw Invalid("executor-effective-privilege-mismatch");
+            if (finalOperator != PrivilegeDepth.Global)
+                throw Invalid("operator-effective-privilege-mismatch");
+            if (finalDenied is not null)
+                throw Invalid("denied-effective-privilege-present");
+            if (!executorRoleAssigned)
+                throw Invalid("executor-role-assignment-missing");
+            if (!operatorRoleAssigned)
+                throw Invalid("operator-role-assignment-missing");
+            if (deniedRoleAssigned)
+                throw Invalid("denied-role-assignment-present");
 
             if (callerIdProbe is not null)
             {
@@ -508,14 +518,19 @@ internal static class F12MinimalRoleGrant
         query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, userId);
         ct.ThrowIfCancellationRequested();
         var rows = service.RetrieveMultiple(query);
-        if (rows.MoreRecords || rows.Entities.Any(row =>
-                row.LogicalName != "systemuserroles" ||
-                ReadLookupId(row, "systemuserid", "systemuser") != userId ||
-                ReadLookupId(row, "roleid", "role") == Guid.Empty))
-            throw Invalid();
+        if (rows.MoreRecords)
+            throw Invalid("role-assignment-query-truncated");
+        foreach (var row in rows.Entities)
+        {
+            if (row.LogicalName != "systemuserroles")
+                throw Invalid("role-assignment-entity-mismatch");
+            if (ReadLookupId(row, "systemuserid", "systemuser") != userId)
+                throw Invalid("role-assignment-subject-mismatch");
+            _ = ReadLookupId(row, "roleid", "role");
+        }
         var ids = rows.Entities.Select(row => ReadLookupId(row, "roleid", "role")).ToArray();
         if (ids.Distinct().Count() != ids.Length)
-            throw Invalid();
+            throw Invalid("duplicate-role-assignment");
         return ids.ToHashSet();
     }
 
@@ -527,8 +542,15 @@ internal static class F12MinimalRoleGrant
             Guid id when id != Guid.Empty => id,
             EntityReference { Id: var id, LogicalName: var logicalName }
                 when id != Guid.Empty && logicalName == expectedLogicalName => id,
-            _ => throw Invalid()
+            _ => throw Invalid($"lookup-{attributeName}-type-{GetSafeTypeName(row.GetAttributeValue<object>(attributeName))}")
         };
+    }
+
+    /// <summary>回執只記錄有限長度的執行期型別名稱，不輸出 Lookup 值或帳號識別。</summary>
+    private static string GetSafeTypeName(object? value)
+    {
+        var typeName = value?.GetType().Name ?? "null";
+        return typeName.Length <= 48 ? typeName : typeName[..48];
     }
 
     /// <summary>讀取主體有效 F12 權限深度，用於證明允許者與拒絕者的最終權限狀態。</summary>
