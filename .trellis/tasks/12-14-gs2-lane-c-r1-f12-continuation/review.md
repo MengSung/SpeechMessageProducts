@@ -109,3 +109,7 @@ CR-A-023 schema 精確性由獨立測試斷言組織 ID、來源編號、唯一�
 ## 2026-12-15 03:46 Asia/Taipei (UTC+08:00)｜F12 新角色預設權限修正
 
 首次 goodshepherd20 最小角色窗口在角色權限精確讀回時失敗。原始 Exception.log 指向 `F12MinimalRoleGrant.Apply` 權限形狀檢查；helper 執行回滾。03:38 唯讀清冊確認三個測試主體零角色、零有效 F12 權限，且沒有本次新角色。離線修正為本次新建 RoleId 使用 ReplacePrivilegesRoleRequest，精確取代平台初始權限；新增預設權限情境測試。定向 14／14、正式組織護欄 57／57、完整 Deployment.Tests 4,466 通過、52 略過、0 失敗。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 04:15 Asia/Taipei (UTC+08:00)｜F12 失敗指派仍有殘留
+
+第二次最小角色操作雖以 ReplacePrivilegesRoleRequest 取代權限，仍於 AggregateException 結束。03:59 fresh 唯讀清冊顯示本次建立三筆 BU 角色複本，各五項 privilege，僅執行者有 root role association，操作者／拒絕者無角色。已新增固定 RoleId／BU、先限縮所有使用者關聯再精確回收的 cleanup CLI 與替身測試，尚未對 D365 執行。回收 helper 15／15、OrganizationsTests 57／57。維持 Action 未註冊、F12 未啟用。外部雙模型審查未完成。

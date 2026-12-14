@@ -127,6 +127,9 @@ public sealed class F12PrincipalInventoryTests
             Assert.True(matchingRole.GetProperty("isSinglePrivilegeRole").GetBoolean());
             Assert.Equal("Global", Assert.Single(matchingRole.GetProperty("matchingPrivileges").EnumerateArray())
                 .GetProperty("depth").GetString());
+            var assignment = Assert.Single(evidence.GetProperty("roleAssignments").EnumerateArray());
+            Assert.Equal(OperatorRole, assignment.GetProperty("roleId").GetGuid());
+            Assert.Equal(Second, assignment.GetProperty("systemUserId").GetGuid());
         }
         Assert.Equal(0, service.WriteCalls);
     }
@@ -232,6 +235,20 @@ public sealed class F12PrincipalInventoryTests
                 [
                     SecurityRole(MemberRole, "一般測試角色"),
                     SecurityRole(OperatorRole, "F12 單權限角色")
+                ]);
+            }
+            if (TestSubject && query is QueryExpression { EntityName: "systemuserroles" } roleAssignmentQuery)
+            {
+                Assert.Equal(2, roleAssignmentQuery.ColumnSet.Columns.Count);
+                Assert.Contains(roleAssignmentQuery.Criteria.Conditions, condition =>
+                    condition.AttributeName == "roleid" && condition.Operator == ConditionOperator.In &&
+                    condition.Values.Contains(OperatorRole));
+                return new EntityCollection([
+                    new Entity("systemuserroles")
+                    {
+                        ["roleid"] = OperatorRole,
+                        ["systemuserid"] = Second
+                    }
                 ]);
             }
             QueryPages++;

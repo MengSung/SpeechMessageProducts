@@ -30,7 +30,9 @@ namespace SpeechMessage.Dynamics.Deployment;
 internal static partial class DeploymentCli
 {
     internal const string F12MinimalRoleGrantCommand = "grant-f12-minimal-role";
+    internal const string F12FailedRoleCleanupCommand = "rollback-f12-failed-role";
     private const string F12WriteWindowAcknowledgement = "GS2-C-F12-ROLE-GRANT";
+    private const string F12CleanupWindowAcknowledgement = "GS2-C-F12-ROLE-ROLLBACK";
     private const int F12AccessDeniedFaultCode = unchecked((int)0x80040220);
     private static readonly Guid F12MinimalRoleGrantOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
@@ -145,6 +147,67 @@ internal static partial class DeploymentCli
             try { report(exception); }
             catch { try { Console.Error.WriteLine("F12 minimal-role grant diagnostic reporting failed."); } catch { } }
             output.WriteLine($"F12 minimal-role grant stopped ({exception.GetType().Name}); do not retry before reconciling the protected receipt.");
+            return 1;
+        }
+    }
+
+    /// <summary>在明確窗口內只回收 03:48 失敗嘗試建立的固定角色複本及執行者關聯。</summary>
+    private static int RunF12FailedRoleCleanup(string[] args, OrganizationDefinition target,
+        IOrganizationConnector connector, TextWriter output, Action<Exception> report, CancellationToken ct)
+    {
+        if (target.Kind != "test" || target.Name != "goodshepherd20" ||
+            args is not [F12FailedRoleCleanupCommand, "--org", "goodshepherd20", "--window-open",
+                F12CleanupWindowAcknowledgement, "--output", var candidate] ||
+            !TryValidateEvidencePath(candidate, out var outputPath))
+        {
+            output.WriteLine("F12 failed-role cleanup requires goodshepherd20, an open-window acknowledgement, and a protected evidence path.");
+            return 2;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            using var evidence = new FileStream(outputPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            WriteEvidence(evidence, new { status = "started", organization = "goodshepherd20", startedUtc = DateTimeOffset.UtcNow });
+            using var lease = connector.Connect(target.Name);
+            try
+            {
+                var removedRoleIds = Schema.F12MinimalRoleGrant.RollbackFailedRoleCopies(lease.Service, CancellationToken.None);
+                var sha256 = WriteEvidence(evidence, new
+                {
+                    status = "verified-zero-residual",
+                    organization = "goodshepherd20",
+                    removedRoleIds,
+                    roleAndAssignmentReadbackZero = true,
+                    completedUtc = DateTimeOffset.UtcNow
+                });
+                output.WriteLine(JsonSerializer.Serialize(new { status = "verified-zero-residual", path = outputPath, sha256 }));
+                return 0;
+            }
+            catch (Exception failure)
+            {
+                _ = WriteEvidence(evidence, new
+                {
+                    status = "reconciliation-required",
+                    organization = "goodshepherd20",
+                    failureType = failure.GetType().Name,
+                    failureHResult = failure.HResult,
+                    retry = "先讀回固定角色複本及所有直接關聯，不得盲目重試。",
+                    observedUtc = DateTimeOffset.UtcNow
+                });
+                throw;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            output.WriteLine("F12 failed-role cleanup cancelled; reconcile the protected receipt before continuing.");
+            return 130;
+        }
+        catch (Exception exception)
+        {
+            try { report(exception); }
+            catch { try { Console.Error.WriteLine("F12 failed-role cleanup diagnostic reporting failed."); } catch { } }
+            output.WriteLine($"F12 failed-role cleanup stopped ({exception.GetType().Name}); inspect the protected receipt and readback.");
             return 1;
         }
     }

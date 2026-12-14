@@ -25,7 +25,8 @@
  * inspect-contact-bindings 核對相同測試複本與正式教會查閱，只輸出 CR-A-007 既有綁定計數。
  * inspect-f8-roles 只在同一複本盤點 C-038 的 F8 角色代碼與狀態計數。
  * inspect-f12-principals 限 goodshepherd20 唯讀盤點啟用主體及安全角色，輸出含身分資料的受限清冊。
- * grant-f12-minimal-role 僅在明確窗口內建立 F12 單權限測試角色、指派固定兩個允許主體，並以 CallerId 驗證拒絕主體；失敗時精確回收本次資源。
+ * grant-f12-minimal-role 僅在明確窗口內建立 F12 最小測試角色、指派固定兩個允許主體，並以 CallerId 驗證拒絕主體；失敗時精確回收本次資源。
+ * rollback-f12-failed-role 僅回收已記錄的 2026-12-15 goodshepherd20 失敗嘗試三筆角色複本與唯一執行者關聯，須在獨立通知窗口使用並完成零殘留讀回。
  * plan-gs2-channel-slot-icons 唯讀計畫只涵蓋 C-016 固定測試複本及三個圖檔；apply-gs2-channel-slot-icons 持組織鎖重驗同一計畫，再進入獨立的定向發布。
  * 這兩條結構／資料遷移路徑均不需Plugin DLL，且各自嚴格驗證輸入、寫鎖與一次性SDK租約。
  * 奉獻轉換的--backup只對核准測試組織唯讀查詢必要舊欄，並以ID-only格式建立遷移前復原檔。
@@ -359,6 +360,9 @@ internal static partial class DeploymentCli
 
         if (args[0] == F12MinimalRoleGrantCommand)
             return RunF12MinimalRoleGrant(args, target, connector, output, report, cancellationToken);
+
+        if (args[0] == F12FailedRoleCleanupCommand)
+            return RunF12FailedRoleCleanup(args, target, connector, output, report, cancellationToken);
 
         if (args[0] == "inventory")
             return RunCloneInventory(args, target, connector, output, report, artifactRoot, cancellationToken);
@@ -1042,6 +1046,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          inspect-f8-roles --org goodshepherd20 (read-only)");
         output.WriteLine("          inspect-f12-principals --org goodshepherd20 (read-only; protected identity data)");
         output.WriteLine("          grant-f12-minimal-role --org goodshepherd20 --window-open GS2-C-F12-ROLE-GRANT --output <protected-json>");
+        output.WriteLine("          rollback-f12-failed-role --org goodshepherd20 --window-open GS2-C-F12-ROLE-ROLLBACK --output <protected-json>");
         output.WriteLine("          plan --org <name> --switch-to off|shadow|live");
         output.WriteLine("          switch --org <name> --plan <switch-plan.json> --plan-sha256 <sha256>");
         output.WriteLine("          verify --org <name> --plan <switch-plan.json> | rollback --org <name> --from <switch-log.json>");
