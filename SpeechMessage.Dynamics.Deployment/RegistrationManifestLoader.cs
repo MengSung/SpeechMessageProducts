@@ -9,6 +9,7 @@
  * - 非diagnostics的live分級與完整pass摘要必須有效；活動不能攜帶tokenKey，未驗收不當成功。
  * - 精確平台組件保留 F3 核定的兩個型別及三個同步步驟；G1 guard 型別與步驟另依 phase 9 schema 展開、驗證。
  * - 場地鎖另用單獨組件與唯一同步建立步驟，核對完整固定清冊及測試組織。
+ * - G4／G5 沿 G3 追加六張平台表與兩張問卷表的必填教會守門。頻道快照與匿名答案另由獨立組件核對來源，只註冊建立事件。
  * - LoadG3TenantGuards 僅於好牧人測試組織追加固定 phase 11 教會查閱守門，缺表、欄型漂移或重複步驟即拒絕。
  * - LoadTenantGuards 依各組織 G1 phase 9 新實體的必填 account lookup 建立獨立組件清單，
  *   好牧人採包含第二批的完整結構；另外兩個組織沿用原平台定義。
@@ -43,6 +44,8 @@ internal static class RegistrationManifestLoader
     private const string PlatformAssemblyName = "SpeechMessage.Dynamics.Platform.Plugins";
     /// <summary>C-019 獨立組件的固定簡名，僅核定測試組織可規劃。</summary>
     internal const string VenueAssemblyName = "SpeechMessage.Dynamics.Venue.Guards";
+    /// <summary>兩個非教會查閱範圍共用獨立組件，僅可從專屬模式建立固定清冊。</summary>
+    internal const string ScopeAssemblyName = "SpeechMessage.Dynamics.Scope.Guards";
     internal const string GuardAssemblyName = "SpeechMessage.Dynamics.Platform.Guards";
     private const string PlatformSlotRequestType =
         "SpeechMessage.Dynamics.Platform.Plugins.ChannelPool.SlotRequestPlugin";
@@ -95,7 +98,7 @@ internal static class RegistrationManifestLoader
             Schema.SchemaFiles.RejectDuplicateProperties(document.RootElement);
             var registration = document.RootElement.Deserialize<RegistrationDocument>(Json) ?? throw InvalidManifest();
             ValidateDocument(registration);
-            if (registration.Assemblies.Any(assembly => assembly.AssemblyName is GuardAssemblyName or VenueAssemblyName)) throw InvalidManifest();
+            if (registration.Assemblies.Any(assembly => assembly.AssemblyName is GuardAssemblyName or VenueAssemblyName or ScopeAssemblyName)) throw InvalidManifest();
             return registration;
         }
         catch (JsonException)
@@ -163,6 +166,54 @@ internal static class RegistrationManifestLoader
         return manifest;
     }
 
+    /// <summary>
+    /// 以 G3 完整結果為前綴，只追加平台與問卷中必填教會查閱的守門。
+    /// 快照及匿名答案各自依頻道、問卷分區，缺少教會欄是預期契約，須交給獨立範圍組件。
+    /// 候選只在本次呼叫累積，表數、階段、查閱目標或步驟唯一性不符即整份拒絕。
+    /// </summary>
+    internal static RegistrationManifest LoadG45TenantGuards(string repositoryRoot, string organization)
+    {
+        var original = LoadG3TenantGuards(repositoryRoot, organization);
+        var platform = SchemaFiles.LoadG4PlatformPhase(repositoryRoot, organization);
+        var survey = SchemaFiles.LoadG5ProductPhase(repositoryRoot);
+        var tables = platform.Entities.Concat(survey.Entities)
+            .Where(entity => entity.LogicalName is not ("new_platformquotasnapshot" or G5ProductPhase.Answer))
+            .OrderBy(entity => entity.LogicalName, StringComparer.Ordinal).ToArray();
+        if (tables.Length != 8 || platform.Entities.Count != 7 || survey.Entities.Count != 3)
+            throw InvalidManifest();
+
+        var enabled = PlatformOrganizations.ToDictionary(name => name, name => name == organization, StringComparer.Ordinal);
+        var steps = original.Steps.ToList();
+        foreach (var table in tables)
+        {
+            var phase = G4ProductPhase.IsPlatformTable(table.LogicalName) ? G4ProductPhase.Number : G5ProductPhase.Number;
+            if (!table.IsNew || !table.Fields.Any(field => field.LogicalName == TenantReferenceAttribute &&
+                    field.Phase == phase && field is { Required: true, Type: "lookup", Target: "account" }))
+                throw InvalidManifest();
+            steps.Add(GuardStep(table.LogicalName, "Create", enabled));
+            steps.Add(GuardStep(table.LogicalName, "Update", enabled));
+        }
+        var manifest = original with { Steps = steps.AsReadOnly() };
+        Validate(manifest);
+        return manifest;
+    }
+
+    /// <summary>
+    /// 僅為好牧人測試組織產生兩個同步建立步驟。各自設定只含固定表名，
+    /// 不接受外部傳入範圍識別，也不建立需要教會欄的更新映像。
+    /// </summary>
+    internal static RegistrationManifest LoadG45ScopeGuards(string organization)
+    {
+        if (organization != G1SecondBatch.Organization) throw InvalidManifest();
+        var enabled = PlatformOrganizations.ToDictionary(name => name, name => name == organization, StringComparer.Ordinal);
+        string[] entities = ["new_platformquotasnapshot", G5ProductPhase.Answer];
+        var steps = entities.Select(entity => GuardStep(entity, "Create", enabled) with
+        {
+            Type = "SpeechMessage.Dynamics.Scope.Guards.ScopeGuardPlugin"
+        }).ToArray();
+        return new RegistrationManifest { AssemblyName = ScopeAssemblyName, Steps = Array.AsReadOnly(steps) };
+    }
+
     /// <summary>自各組織有效 G1 結構推導必填教會業務表。僅好牧人納入驗證後的第二批結構。</summary>
     private static Dictionary<string, StepRegistration[]> BuildTenantGuardSteps(string repositoryRoot)
     {
@@ -220,6 +271,10 @@ internal static class RegistrationManifestLoader
             field.Type == "lookup" && field.Target == "account" && field.Required);
     }
 
+    /// <summary>限制本次產品增量與付款意圖的啟用向量，防止記憶體候選擴張至其他測試組織。</summary>
+    private static bool IsGoodShepherdGuard(string entity) =>
+        entity == PaymentIntentEntity || G4ProductPhase.IsPlatformTable(entity) || G5ProductPhase.IsSurveyTable(entity);
+
     /// <summary>付款意圖更新同時監看租戶與啟用方式。其他 G1 實體維持單欄觸發與映像。</summary>
     private static IReadOnlyList<string> GuardUpdateAttributes(string entity) => entity == PaymentIntentEntity
         ? [TenantReferenceAttribute, ActivationModeAttribute]
@@ -270,7 +325,9 @@ internal static class RegistrationManifestLoader
     internal static void ValidateForOrganization(RegistrationDocument document, string organization)
     {
         ValidateDocument(document);
-        if (document.Assemblies.Any(assembly => !IsAssemblyAllowed(assembly.AssemblyName, organization)))
+        if (document.Assemblies.Any(assembly => !IsAssemblyAllowed(assembly.AssemblyName, organization) ||
+            assembly.AssemblyName == GuardAssemblyName && organization != G1SecondBatch.Organization &&
+            assembly.Steps.Any(step => IsGoodShepherdGuard(step.Entity))))
             throw InvalidManifest();
     }
 
@@ -280,7 +337,7 @@ internal static class RegistrationManifestLoader
     /// </summary>
     internal static bool IsAssemblyAllowed(string assemblyName, string organization) => assemblyName switch
     {
-        VenueAssemblyName => organization == "goodshepherd20",
+        VenueAssemblyName or ScopeAssemblyName => organization == "goodshepherd20",
         PlatformAssemblyName or GuardAssemblyName => organization is "goodshepherd20" or "construction" or "association",
         "SpeechMessage.Dynamics.Plugins" or "SpeechMessage.Dynamics.Workflows" =>
             !string.IsNullOrWhiteSpace(organization) && organization is not ("construction" or "association"),
@@ -306,9 +363,12 @@ internal static class RegistrationManifestLoader
     {
         ArgumentNullException.ThrowIfNull(manifest);
         // 專用清冊沒有外部輸入，連啟用向量與映像也必須逐值等於固定來源。
-        if (manifest.AssemblyName == VenueAssemblyName)
+        if (manifest.AssemblyName is VenueAssemblyName or ScopeAssemblyName)
         {
-            if (JsonSerializer.Serialize(manifest) != JsonSerializer.Serialize(LoadVenueSlotGuard("goodshepherd20")))
+            var expected = manifest.AssemblyName == VenueAssemblyName
+                ? LoadVenueSlotGuard("goodshepherd20")
+                : LoadG45ScopeGuards("goodshepherd20");
+            if (JsonSerializer.Serialize(manifest) != JsonSerializer.Serialize(expected))
                 throw InvalidManifest();
             return;
         }
@@ -430,15 +490,13 @@ internal static class RegistrationManifestLoader
         foreach (var step in steps)
         {
             var validEvent = guards
-                ? step.Type == TenantReferenceGuardType && step.Module == "platform" && step.Entity.StartsWith("new_", StringComparison.Ordinal) && step.Rank == 1 &&
+                ? step.Entity is not ("new_platformquotasnapshot" or G5ProductPhase.Answer) &&
+                    step.Type == TenantReferenceGuardType && step.Module == "platform" && step.Entity.StartsWith("new_", StringComparison.Ordinal) && step.Rank == 1 &&
                     step.Mode == "Synchronous" && step.Stage == "PreValidation" &&
                     (step.Message == "Create" && step.FilteringAttributes.Count == 0 && step.Images.Count == 0 ||
                      step.Message == "Update" && step.FilteringAttributes.SequenceEqual(GuardUpdateAttributes(step.Entity), StringComparer.Ordinal) &&
                      step.Images.Count == 1 && step.Images[0].Name == TenantReferenceImage && step.Images[0].Type == "PreImage" &&
-                     step.Images[0].Attributes.SequenceEqual(GuardUpdateAttributes(step.Entity), StringComparer.Ordinal)) &&
-                    step.EnabledByOrganization.Count == PlatformOrganizations.Length &&
-                    PlatformOrganizations.All(name => step.EnabledByOrganization.TryGetValue(name, out var enabled) &&
-                        (step.Entity != PaymentIntentEntity || enabled == (name == "goodshepherd20")))
+                     step.Images[0].Attributes.SequenceEqual(GuardUpdateAttributes(step.Entity), StringComparer.Ordinal))
                 : step.Type switch
             {
                 PlatformSlotRequestType => step.Module == "platform" && step.Message == "Create" &&
@@ -461,7 +519,7 @@ internal static class RegistrationManifestLoader
             var validOrganizationFlags = guards
                 ? step.EnabledByOrganization.Count == PlatformOrganizations.Length &&
                     PlatformOrganizations.All(name => step.EnabledByOrganization.TryGetValue(name, out var enabled) &&
-                        (step.Entity != PaymentIntentEntity || enabled == (name == "goodshepherd20")))
+                        (!IsGoodShepherdGuard(step.Entity) || enabled == (name == "goodshepherd20")))
                 : step.EnabledByOrganization.Count == PlatformOrganizations.Length &&
                     PlatformOrganizations.All(name => step.EnabledByOrganization.TryGetValue(name, out var enabled) && enabled);
             if (!validEvent || step.Legacy.Count != 0 ||

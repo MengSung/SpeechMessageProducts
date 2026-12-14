@@ -12,6 +12,8 @@
  * 固定 G3-0 事件的剩餘規劃及八表參照匯出使用唯讀路由。歷史規劃只讀本機，SDK 讀回由各命令獨占一次租約。
  * G4 的平台及好牧人生命週期選項各用明確的唯讀階段參數，組織範圍由結構路由驗證。
  * FS 的三個新產品組織以 plan／apply／verify --org 預設載入核定分層結構，不要求 Plugin DLL；
+ * --include-g45 沿用 G3 清冊並追加八對教會步驟。--scope-g45 獨立處理頻道快照與匿名答案。
+ * 兩者均需 --gs2-guards，互斥且限 goodshepherd20，套用沿用組織寫鎖、伺服器身分及只新增比對。
  * --venue-slot 僅允許 goodshepherd20 的場地鎖獨立組件規劃、只新增及讀回。
  * 同三個動詞可加唯一 --registration 選取既有 Plugin 流程，或以 --gs2-guards 選 G1 獨立守門組件。另加 --include-g3 僅允許好牧人測試組織規劃、套用或驗證教會守門增量。
  * 守門組件只限三個測試組織，規劃及套用都拒絕修改既有註冊。
@@ -275,18 +277,14 @@ internal static partial class DeploymentCli
                 report, sharedLockDirectory, artifactRoot, writeLockTimeout, cancellationToken);
 
         var guardRegistration = args.Contains("--gs2-guards", StringComparer.Ordinal);
-        var venueSlot = args.Contains("--venue-slot", StringComparer.Ordinal);
-        if (venueSlot && (!guardRegistration || target.Name != "goodshepherd20" ||
-            args[0] is not ("plan" or "apply" or "verify") || args.Count(value => value == "--venue-slot") != 1 ||
-            args.Contains("--include-g3", StringComparer.Ordinal)))
-            return 2;
-        var includeG3 = args.Contains("--include-g3", StringComparer.Ordinal);
-        if (includeG3 && (!guardRegistration || target.Name != "goodshepherd20" ||
-            args[0] is not ("plan" or "apply" or "verify") || args.Count(value => value == "--include-g3") != 1))
+        var guardModes = args.Where(value => value is "--include-g3" or "--venue-slot" or "--include-g45" or "--scope-g45").ToArray();
+        if (guardModes.Length != 0 && (!guardRegistration || target.Name != "goodshepherd20" ||
+            args[0] is not ("plan" or "apply" or "verify") || guardModes.Length != 1))
         {
-            output.WriteLine("G3 tenant guards require the goodshepherd20 guard registration mode.");
+            output.WriteLine("Select one goodshepherd20 guard mode for plan, apply or verify.");
             return 2;
         }
+        var guardMode = guardModes.SingleOrDefault();
         if (guardRegistration)
         {
             if (!RegistrationManifestLoader.IsAssemblyAllowed(RegistrationManifestLoader.GuardAssemblyName, target.Name)
@@ -299,7 +297,7 @@ internal static partial class DeploymentCli
                 return 2;
             }
 
-            args = args.Where(value => value is not ("--gs2-guards" or "--include-g3" or "--venue-slot")).ToArray();
+            args = args.Where(value => value != "--gs2-guards" && value != guardMode).ToArray();
         }
 
         var registrationMode = args.Contains("--registration", StringComparer.Ordinal);
@@ -475,11 +473,17 @@ internal static partial class DeploymentCli
                 return 0;
             }
             var registration = guardRegistration
-                ? new RegistrationDocument { Assemblies = [venueSlot
-                    ? RegistrationManifestLoader.LoadVenueSlotGuard(command.Organization)
-                    : includeG3
-                    ? RegistrationManifestLoader.LoadG3TenantGuards(repositoryRoot, command.Organization)
-                    : RegistrationManifestLoader.LoadTenantGuards(repositoryRoot, command.Organization)] }
+                ? new RegistrationDocument
+                {
+                    Assemblies = [guardMode switch
+                    {
+                        "--venue-slot" => RegistrationManifestLoader.LoadVenueSlotGuard(command.Organization),
+                        "--scope-g45" => RegistrationManifestLoader.LoadG45ScopeGuards(command.Organization),
+                        "--include-g45" => RegistrationManifestLoader.LoadG45TenantGuards(repositoryRoot, command.Organization),
+                        "--include-g3" => RegistrationManifestLoader.LoadG3TenantGuards(repositoryRoot, command.Organization),
+                        _ => RegistrationManifestLoader.LoadTenantGuards(repositoryRoot, command.Organization)
+                    }]
+                }
                 : RegistrationManifestLoader.LoadForOrganization(repositoryRoot, command.Organization);
             if (registration.Assemblies.Count > 1 && command.Name != "smoke")
                 return RunDocument(command, registration, repositoryRoot, organizationArtifactRoot,
@@ -1026,7 +1030,7 @@ internal static partial class DeploymentCli
         output.WriteLine("Commands: plan --org <name> | apply --org <name> --plan <file> | verify --org <name>");
         output.WriteLine("          New product organizations default to schema layers; add --registration for Plugin plan/apply/verify.");
         output.WriteLine("          Add --gs2-guards for the standalone GS2 guard registration in approved test organizations.");
-        output.WriteLine("          With --gs2-guards use --include-g3 or --venue-slot for goodshepherd20 plan/apply/verify only.");
+        output.WriteLine("          With --gs2-guards select one of --include-g3, --venue-slot, --include-g45 or --scope-g45 for goodshepherd20 plan/apply/verify only.");
         output.WriteLine("          quiesce --org <test-name> [--apply] (requires the F0 classification policy for apply)");
         output.WriteLine("          inventory --org goodshepherd20 (metadata and server aggregate counts only)");
         output.WriteLine("          inspect-application-key --org goodshepherd20 (read-only)");
