@@ -5,6 +5,7 @@
  * 主要流程：一般案例驗線 A 的 F12 教會代碼與 account ID；g201 案例只查詢該唯一代碼及 GoodShepherd2 測試教會旗標，不接受呼叫端提供帳戶主鍵。兩者都先確認原付款意圖為零。
  * 兩種啟用方式同時爭用同一用途鍵，只保存一張原單。依勝出的付款方式首次保留未知。試用另驗 CR-A-008 的原子綁卡保留。
  * CR-A-008 專項固定兩筆競爭操作都使用試用，並以合成階段前置證據驗證四個階段和正式列版本。
+ * 本輪臨時商戶識別只用於合成試用意圖，與真實 profile 隔離，僅活到本案清理，不可用於銀行維護。
  * 兩種案例都寫一次合成查詢嘗試並驗 UTC；完全不連銀行，階段確認只代表模擬前置而不代表銀行成功或扣款。
  * 使用邊界與維護：不連銀行、不配名額、不變更帳戶或 F12 旗標。g201 是唯一固定替代代碼，解析結果必須恰有一筆啟用且標記測試的 GoodShepherd2 帳戶；測試只清理自身付款意圖。
  * 容器管理 SDK 池，並行工作結束後才以獨立期限借用租約、核對列及 RowVersion 清理。新建回覆失去時，
@@ -16,6 +17,7 @@ using System.Runtime.ExceptionServices;
 using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -90,7 +92,18 @@ public sealed class ActivationD365LiveTests(ITestOutputHelper output)
                 isolatedBaseline = true;
             }
             stage = "concurrent-create";
-            var store = new D365ActivationIntentStore(manager, diagnostics);
+            // 不載入實際付款設定。原商戶 GUID 每輪不同，僅存於精確清理的測試列，不建立銀行客戶端。
+            var trialConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Channels:OrganizationId"] = D365TenantApplicationAccountLookup.TestOrganizationId.ToString("D"),
+                ["GoodShepherd2:TrialMaintenance:PaymentProfileId"] = Guid.NewGuid().ToString("D"),
+                ["Payment:Profiles:JesusTest:Provider"] = "Sinopac",
+                ["Payment:Profiles:JesusTest:Environment"] = "Sandbox",
+                ["Payment:Profiles:JesusTest:Credentials:ShopNo"] = "synthetic",
+                ["Payment:Profiles:JesusTest:Endpoints:ApiBaseUrl"] = "https://sandbox.sinopac.com/"
+            }).Build();
+            using var trialOwner = (IDisposable)trialConfig;
+            var store = new D365ActivationIntentStore(manager, diagnostics, configuration: trialConfig);
             var trial = Task.Run(() => store.GetOrCreateAsync(tenant, Amount, "TWD",
                 ActivationPaymentMethod.TrialCardBinding, deadline.Token), deadline.Token);
             var concurrentMethod = verifyTrialStages ? ActivationPaymentMethod.TrialCardBinding : ActivationPaymentMethod.DirectPayment;

@@ -7,11 +7,13 @@
  * 首次保留綁卡同時標記付款未知，寫入後以原鍵讀回並驗證。任何終態後的更新一律拒絕。
  * 信任與隔離：只有產品已驗的教會及供應商證據可呼叫本轉接器。固定幣別與狀態欄位按 CR-A-005 映射。
  * 不接收請求本文、金鑰、權杖或付款頁。只有驗證相符的原單可附供應商診斷，再拒絕超長、疑似憑據或含付款資料的文字。
+ * CR-A-020 只在新試用同筆建立時寫入 Host 核驗商戶與初始世代，舊意圖查詢不依賴新欄且不回填。
  * 資源與驗證：每操作只借用一個同步 SDK 租約，容器擁有 manager。檢查呼叫端取消後才啟動寫入；
  * 已送出的寫入先讀回才歸還，避免把取消誤報成未寫入。未知失敗保留原例外，故障租約淘汰，不跨請求保留資料。
  * 合成測試驗證鍵與欄位、跨產品及組織拒絕、CAS、結果確認和釋放。部署接線須有線 C 的實機守門與讀回證據。
  */
 using System.Globalization;
+using SpeechMessageProducts.GoodShepherd2.Web.Billing;
 using System.ServiceModel;
 using System.Text.RegularExpressions;
 using Microsoft.Crm.Sdk.Messages;
@@ -27,7 +29,7 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 
 /// <summary>在受控測試組織內讀取原付款意圖，並以正式鍵和版本維持跨主機唯一性。</summary>
 internal sealed partial class D365ActivationIntentStore(IDataverseConnectionManager manager, ExceptionDiagnostics diagnostics,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null, IConfiguration? configuration = null)
     : IActivationIntentStore, IActivationTrialStageStore
 {
     private const string Table = "new_paymentintent";
@@ -96,8 +98,16 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
                 [StatusField] = new OptionSetValue(WriteStatus(ActivationPaymentStatus.Pending)),
                 [ModeField] = new OptionSetValue(mode)
             };
+            Guid profile = Guid.Empty;
             if (method == ActivationPaymentMethod.TrialCardBinding)
+            {
+                if (configuration is null || !SinopacTrialMaintenanceGateway.TryReadSandboxProfileId(configuration, out profile))
+                    throw new InvalidOperationException("試用原商戶設定未就緒。");
+                D365TrialLifecycleStore.RequireOriginalBindingSchema(service, ct);
+                row["new_originalpaymentprofileid"] = profile.ToString("D");
+                row["new_trialgeneration"] = "0000000000000000001";
                 row[TrialStageField] = new OptionSetValue((int)TrialSubmissionStage.NotSubmitted);
+            }
             ct.ThrowIfCancellationRequested();
             try
             {
@@ -112,6 +122,16 @@ internal sealed partial class D365ActivationIntentStore(IDataverseConnectionMana
                 throw;
             }
 
+            if (profile != Guid.Empty)
+            {
+                // 已送出建立後只以原主鍵讀回，不以更新補救缺值，也不以新訂單覆蓋未知建立結果。
+                var binding = service.Retrieve(Table, id, new ColumnSet(TenantField, "new_originalpaymentprofileid", "new_trialgeneration"));
+                if (binding.Id != id || binding.LogicalName != Table ||
+                    binding.GetAttributeValue<EntityReference>(TenantField) is not { LogicalName: Account } account ||
+                    account.Id != tenantId || binding.GetAttributeValue<string>("new_originalpaymentprofileid") != profile.ToString("D") ||
+                    binding.GetAttributeValue<string>("new_trialgeneration") != "0000000000000000001")
+                    throw new InvalidOperationException("無法確認試用原商戶或世代。");
+            }
             var created = ReadByTenant(service, tenantId);
             if (created is null || created.Id != id || created.OrderNumber != order ||
                 created.Amount != amount || created.Method != method ||

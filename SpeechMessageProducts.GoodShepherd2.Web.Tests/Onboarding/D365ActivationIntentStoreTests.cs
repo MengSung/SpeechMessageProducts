@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * CR-A-020 以合成商戶及已發布欄型驗證新試用意圖初次建立即固定原商戶、世代，未就緒不得建立。
  * 目的與定位：驗證 G1-3 付款意圖將 產品、教會與原始訂單的權威條件交給 Dataverse。
  * 主要流程：以合成 SDK 回傳已核定的組織和測試教會，模擬正式替代鍵、Create 及 RowVersion 比對。
  * 失敗與驗證：注入空教會、跨教會讀回、另一組織、另一產品勝者、唯一鍵競爭與 CAS 衝突，驗證只用同一原單、零覆寫且不返回錯誤範圍。明確拒絕與取消不依賴本地幣別，成功則必須有明示 TWD。CR-A-008 另驗階段空值不補推、跨階段拒絕、原單與條件更新只前進一次。
@@ -9,6 +10,8 @@ using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -66,10 +69,57 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
     /// <summary>xUnit 與 .NET 共用同一診斷 owner 的確定性清理入口。</summary>
     public ValueTask DisposeAsync() => diagnostics.DisposeAsync();
 
+    /// <summary>單例測試內的合成 Host 設定與 SDK 欄位，無外部商戶或網路。故障只改一項以驗證建立前拒絕。</summary>
+    private IConfigurationRoot OriginalBinding(Guid profile, string fault)
+    {
+        var metadata = new EntityMetadata { LogicalName = "new_paymentintent" };
+        StringAttributeMetadata Field(string name, int size) => new()
+        {
+            LogicalName = name, MaxLength = size,
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None),
+            IsAuditEnabled = new BooleanManagedProperty(fault != "audit")
+        };
+        typeof(EntityMetadata).GetProperty(nameof(metadata.Attributes))!.SetValue(metadata, new AttributeMetadata[]
+        {
+            Field("new_originalpaymentprofileid", 36), Field("new_trialgeneration", fault == "length" ? 18 : 19)
+        });
+        sdk.Setup(s => s.Execute(It.Is<RetrieveEntityRequest>(r => r.LogicalName == "new_paymentintent" &&
+            !r.RetrieveAsIfPublished))).Returns(new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } });
+        return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Channels:OrganizationId"] = D365TenantApplicationAccountLookup.TestOrganizationId.ToString("D"),
+            ["GoodShepherd2:TrialMaintenance:PaymentProfileId"] = profile.ToString("D"),
+            ["Payment:Profiles:JesusTest:Provider"] = "Sinopac",
+            ["Payment:Profiles:JesusTest:Environment"] = fault == "profile" ? "invalid" : "Sandbox",
+            ["Payment:Profiles:JesusTest:Credentials:ShopNo"] = "synthetic",
+            ["Payment:Profiles:JesusTest:Endpoints:ApiBaseUrl"] = "https://sandbox.sinopac.com/"
+        }).Build();
+    }
+
+    /// <summary>任一商戶或發布契約不符時，不可建立無法回溯的試用意圖，也不得更新歷史列。</summary>
+    [Theory]
+    [InlineData("audit")]
+    [InlineData("length")]
+    [InlineData("profile")]
+    public async Task TrialBinding_RejectsIncompleteAuthorityBeforeCreate(string fault)
+    {
+        var config = OriginalBinding(Guid.NewGuid(), fault);
+        using var owner = (IDisposable)config;
+        sdk.Setup(s => s.Execute(It.IsAny<RetrieveRequest>())).Returns(() => Read(null));
+        var store = new D365ActivationIntentStore(manager.Object, diagnostics, configuration: config);
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => store.GetOrCreateAsync(tenant, 1m, "TWD",
+            ActivationPaymentMethod.TrialCardBinding, default));
+        sdk.Verify(s => s.Create(It.IsAny<Entity>()), Times.Never);
+        sdk.Verify(s => s.Execute(It.IsAny<UpdateRequest>()), Times.Never);
+    }
+
     /// <summary>合成 Create 後讀回，驗證兩次不同報價只保留第一張正式訂單及付款方式。</summary>
     [Fact]
     public async Task Intent_CreateAndReadback_PreservesFirstOrderAndTerms()
     {
+        var profile = Guid.NewGuid();
+        var config = OriginalBinding(profile, string.Empty);
+        using var owner = (IDisposable)config;
         Entity? row = null;
         sdk.Setup(service => service.Execute(It.IsAny<RetrieveRequest>())).Returns((OrganizationRequest request) =>
         {
@@ -78,6 +128,8 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
         });
         sdk.Setup(service => service.Create(It.IsAny<Entity>())).Returns((Entity candidate) =>
         {
+            Assert.Equal(profile.ToString("D"), candidate["new_originalpaymentprofileid"]);
+            Assert.Equal("0000000000000000001", candidate["new_trialgeneration"]);
             Assert.NotEqual(Guid.Empty, candidate.Id);
             Assert.Equal("new_paymentintent", candidate.LogicalName);
             Assert.Equal(tenant, candidate.GetAttributeValue<EntityReference>("new_tenantid").Id);
@@ -90,8 +142,10 @@ public sealed class D365ActivationIntentStoreTests : IAsyncLifetime, IAsyncDispo
             row = candidate;
             return candidate.Id;
         });
-        var store = CreateStore();
+        sdk.Setup(s => s.Retrieve("new_paymentintent", It.IsAny<Guid>(), It.IsAny<ColumnSet>())).Returns(() => row!);
+        var store = new D365ActivationIntentStore(manager.Object, diagnostics, configuration: config);
         var original = await store.GetOrCreateAsync(tenant, 1m, "TWD", ActivationPaymentMethod.TrialCardBinding, default);
+        config["GoodShepherd2:TrialMaintenance:PaymentProfileId"] = Guid.NewGuid().ToString("D");
         var replay = await store.GetOrCreateAsync(tenant, 100m, "TWD", ActivationPaymentMethod.DirectPayment, default);
         Assert.Equal(original, replay);
         Assert.Equal("7", original.Version);
