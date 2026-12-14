@@ -312,21 +312,27 @@ public sealed class CourseEnrollmentLiveTests(ITestOutputHelper output)
                 account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
                 throw new InvalidOperationException("The F12 Account is not the active g201 test church.");
 
-            RequireConcurrency(service, ContactTable);
-            RequireConcurrency(service, CourseTable);
-            RequireConcurrency(service, AuthorityTable,
-                ("new_ak_gs2courseauthority_create", ["new_createkey", "new_tenantid"]),
-                ("new_ak_gs2courseauthority_scope", ["new_scopekey"]));
-            RequireConcurrency(service, EnrollmentTable,
-                ("new_ak_gs2courseenrollment_dedupe", ["new_dedupekey"]));
-            RequireConcurrency(service, StudentAuthorityTable,
-                ("new_ak_gs2studentauthority_contact", ["new_studentkey"]));
-            RequireConcurrency(service, RollCardTable);
-            RequireConcurrency(service, StoredLessonTable);
-            RequireConcurrency(service, FeeTable);
+            VerifyCourseTables(service);
             ct.ThrowIfCancellationRequested();
             return true;
         }, ct);
+    }
+
+    /// <summary>唯讀及完整實機共用相同八表並行與四鍵守門，不進入配額競爭或種子建立流程。</summary>
+    internal static void VerifyCourseTables(IOrganizationService service)
+    {
+        RequireConcurrency(service, ContactTable);
+        RequireConcurrency(service, CourseTable);
+        RequireConcurrency(service, AuthorityTable,
+            ("new_ak_gs2courseauthority_create", ["new_createkey", "new_tenantid"]),
+            ("new_ak_gs2courseauthority_scope", ["new_scopekey"]));
+        RequireConcurrency(service, EnrollmentTable,
+            ("new_ak_gs2courseenrollment_dedupe", ["new_dedupekey"]));
+        RequireConcurrency(service, StudentAuthorityTable,
+            ("new_ak_gs2studentauthority_contact", ["new_studentkey"]));
+        RequireConcurrency(service, RollCardTable);
+        RequireConcurrency(service, StoredLessonTable);
+        RequireConcurrency(service, FeeTable);
     }
 
     /// <summary>核對 Published logical name、optimistic concurrency 及指定 Active key 欄序。</summary>
