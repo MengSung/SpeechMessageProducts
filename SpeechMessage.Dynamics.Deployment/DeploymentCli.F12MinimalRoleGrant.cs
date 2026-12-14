@@ -235,6 +235,7 @@ internal static partial class DeploymentCli
         ArgumentNullException.ThrowIfNull(failure);
         string? operation = null;
         string? requestType = null;
+        object? observedRolePrivileges = null;
         var pending = new Stack<object>();
         var faults = new List<object>(8);
         pending.Push(failure);
@@ -245,6 +246,21 @@ internal static partial class DeploymentCli
             {
                 operation ??= ReadFailureContext(exception, Schema.F12MinimalRoleGrant.FailureOperationDataKey);
                 requestType ??= ReadFailureContext(exception, Schema.F12MinimalRoleGrant.FailureRequestTypeDataKey);
+                if (observedRolePrivileges is null &&
+                    exception.Data[Schema.F12MinimalRoleGrant.ObservedRolePrivilegesDataKey] is
+                        Schema.F12MinimalRoleGrant.RolePrivilegeReadback projection)
+                {
+                    observedRolePrivileges = new
+                    {
+                        totalCount = projection.TotalCount,
+                        truncated = projection.Privileges.Length < projection.TotalCount,
+                        privileges = projection.Privileges.Select(item => new
+                        {
+                            privilegeId = item.PrivilegeId,
+                            depth = item.Depth
+                        }).ToArray()
+                    };
+                }
                 var platform = exception is FaultException<OrganizationServiceFault> fault ? fault.Detail : null;
                 faults.Add(new
                 {
@@ -252,7 +268,8 @@ internal static partial class DeploymentCli
                     hResult = exception.HResult,
                     errorCode = platform?.ErrorCode,
                     message = BoundFaultText(platform?.Message ?? exception.Message, 4_096),
-                    traceText = BoundFaultText(platform?.TraceText, 8_192)
+                    traceText = BoundFaultText(platform?.TraceText, 8_192),
+                    observedRolePrivileges
                 });
                 if (platform?.InnerFault is not null) pending.Push(platform.InnerFault);
                 if (exception is AggregateException aggregate)

@@ -126,6 +126,16 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Empty(service.Roles);
         Assert.Empty(service.RolePrivileges);
         Assert.All(service.UserRoles.Values, Assert.Empty);
+        var diagnostic = System.Text.Json.JsonSerializer.SerializeToElement(
+            DeploymentCli.CreateF12FailureDiagnostic(failure));
+        var readback = diagnostic.GetProperty("errors").EnumerateArray().First()
+            .GetProperty("observedRolePrivileges");
+        Assert.Equal(1, readback.GetProperty("totalCount").GetInt32());
+        Assert.False(readback.GetProperty("truncated").GetBoolean());
+        var observed = Assert.Single(readback.GetProperty("privileges").EnumerateArray());
+        Assert.Equal("88888888-8888-4888-8888-888888888888",
+            observed.GetProperty("privilegeId").GetGuid().ToString());
+        Assert.Equal(nameof(PrivilegeDepth.Basic), observed.GetProperty("depth").GetString());
     }
 
     /// <summary>權限替換 fault 需保留原始平台錯誤、定位 request，有界保存本文並回滾本次角色資源。</summary>

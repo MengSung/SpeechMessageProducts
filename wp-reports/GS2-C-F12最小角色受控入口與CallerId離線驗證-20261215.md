@@ -109,3 +109,6 @@
 為避免再把「替換請求成功回覆但 Published 權限未變」與深度／權限數不符混為一談，離線修正現會記錄受限的角色權限總數、目標 privilege 相符數及其深度，不輸出識別值；failure operation 改標示為替換後權限讀回。新增「請求成功回覆但讀回維持原集合」故障注入，驗證拒絕與回滾。共用安全測試入口 Release 21／21 通過、0 失敗、0 略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-role-privilege-readback-final-20261215\tests_net10.0_20261215061155.trx`，SHA-256 `58B80AB8C4C9B80857CFE79AEAAE668E6AD29EFA3D1047C7DD1765B436F71FE0`。
 
 Microsoft Learn 將 `ReplacePrivilegesRoleRequest` 說明為以 `Privileges` 內的 ID 與 depth 取代既有角色權限；目前官方頁面描述的是 Dataverse SDK 最新版，不能替代現場 D365 9.1 讀回。下一步在新的受控窗口只再驗一次具名數量／深度診斷；若仍不符，依實際數量判斷是否為平台新增預設權限或 depth／BU 契約差異，再決定工具修正，不盲目重送。
+## 2026-12-15 06:24 Asia/Taipei (UTC+08:00)｜角色權限 ID／深度投影已受限測試驗證
+
+受限失敗回執現在會保留角色權限總數及最多 16 筆 privilege ID／depth，不保存帳號識別或其他角色資料；超過 16 筆標記截斷。合成測試確認「替換呼叫成功但 Published 權限仍未變」會附上可核對的原權限 ID／深度，並在不符合契約時完整回滾。共用安全入口 Release 21／21 通過、0 失敗、0 略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-role-privilege-id-diagnostic-verified-20261215\tests_net10.0_20261215062401.trx`，SHA-256 `A29066FE574A24F1DCCF32174DBA19B00F2C8C86418F7AA054B0772086220D0E`。文件守門 3,434 檔、0 失敗。下一窗口僅用於取得五筆實機 privilege ID／depth 清單，查明四筆額外權限來源後再更改授權流程。
