@@ -1,7 +1,7 @@
 /*
 檔案整體說明
 目的與定位：G1-7 的 LiveGS2 草稿／F9 資料驗收，使用固定 goodshepherd20 及 F12 核定 g201 的現行 D365 配發。
-主要流程：依序取得 D365 與 LINE 鎖，先核對清冊中的測試 Account、T01 公開配發、草稿替代鍵與兩表的並行能力。
+主要流程：與 G1-4 資料層測試共用已核對的 T01 公開識別讀取方法。依序取得 D365 與 LINE 鎖，先核對清冊中的測試 Account、T01 公開配發、草稿替代鍵與兩表的並行能力。
 在首次寫入前保存本輪合成主體與伺服器作業。經正式草稿存儲取得待審列，以 CAS 保留建案，
 交正式 F9 存儲建案並連回原草稿。重送只讀同草稿與同一原 F9，檢查兩列版次未變。
 使用邊界與維護：本案沒有接觸 LINE 網路、真實 LINE 主體或手機，也不決定 F9、不指派角色、不改結構；
@@ -296,7 +296,7 @@ public sealed partial class RegistrationDraftLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>只讀固定 T01 公開識別及測試 LIFF 映射。此案例沒有 LINE client。</summary>
-    private static LiffOptions ReadPublicT01Options()
+    internal static LiffOptions ReadPublicT01Options()
     {
         var configured = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.Development.json", optional: false, reloadOnChange: false).Build();
