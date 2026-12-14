@@ -5,3 +5,6 @@
 - G4-4 D365DashboardDataAuthority.ReadLatestAsync 實際讀取並核對當前快照資料端，回傳無快照，未寫入。這不是自有資料列完整閉環。安全入口 LiveGS2 1／1 唯讀通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-a-lock-20261214/refresh/G4-4-D365/tests_net10.0_20261214094414.trx，SHA-256 DA630D03853AF1524E0D62FF1E44AC0307AA00A350C059F61E9CA9CF2976B0AB。該讀回使用測試教會主鍵作探測 scope，沒有使用者核定的平台 Account／DataBinding 組態，故不宣稱正式平台快照範圍驗收。
 
 最新 Published metadata D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/d365/snapshots/goodshepherd20/20261214-013956-3312372-478b584bfb5140608e9dcad79ad3d9df/metadata.json，SHA-256 B0C2D580ED02961299AE924AF6DE05C3772140307970F70A8A4A6CD453EA39BB，顯示 G4-4 快照欄與平台鍵已 Active。要完成正式 adapter 寫入／讀回／精確清理，仍需 Host 核定的平台 Account 與 DataBindingId 測試範圍；不能把 g201 教會主鍵冒充平台帳戶。G4-2 尚缺結構則由線 C 後續 Published 讀回。
+
+## 2026-12-14 16:45 Asia/Taipei (UTC+08:00)｜G4-2 測試專用跨包權威替身
+已新增測試專案限定的 `TestOnlyContactFence`，只在離線測試中模擬已列 R2 的 F4／F5／F8／F9 權威範圍，正式 DI 未註冊。四個 Core 業務服務（請款、保留恢復、到期清理、宮格換版）均經同一 fence 完成寫入、讀回及原鍵精確清理，零殘留。建置 Release 0 警告／錯誤；定向測試 1／1 通過，完整 TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\test-only-contact-fence.trx`。D365 寫入鎖仍未建立，未執行 LiveGS2。外部雙模型審查因供應商額度不足未完成。
