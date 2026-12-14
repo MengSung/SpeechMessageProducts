@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "d365",
   "currentPhase": "implementation",
-  "nextAction": "完整部署 Release 已通過。鎖已釋放、A/B 已通知。下一步預檢尚未讀回的變更單 Lookup 與相依鍵，之後接續 F12 父 Action V2；外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "CR-A-010／CR-A-017 fresh Published plan 0 operations，已通知線 A 核對 38 項來源差異；G1-0b 狀態依 C-020 寫入／讀回／精確清理證據維持實機待補（已接 D365）。續辦 F12 父 Action V2 與 CR-A-016 離線驗證，外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-12T08:25:00Z",
   "branch": "gs2/lane-c"
 }

@@ -66,3 +66,5 @@ goodshepherd20 已依原合批來源補開 7 個 Lookup，工作與 Published �
 2026-12-13 22:28 Asia/Taipei (UTC+08:00)
 
 Lookup 稽核補開完整 Release Deployment.Tests 4,408 通過、50 略過、0 失敗；TRX C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lookup-20261213-2142/full/tests_net10.0_20261213222741.trx SHA-256 6232F6CFC502A08D9A2DBD80E74C3975A39260F3EE1F8825724128AFA7605C79。本輪 G5-1 定向與文件守門已另留回執。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 10:40 Asia/Taipei (UTC+08:00) 本地核對補記：外部雙模型審查因供應商額度不足未完成。CR-A-010／CR-A-017 fresh Published plan 0 operations，after export 等值；不執行 apply。G1-0b 自有 C-020 寫入、讀回與精確清理回執已確認，90 狀態修正為「實機待補（已接 D365）」。
