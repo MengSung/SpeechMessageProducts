@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2/G4 唯讀驗收通過。續辦 F12 V2 及 CR-A-016。外部雙模型審查因供應商額度不足未完成",
+  "nextAction": "D365DC01 與 D365APP01 開機狀態及 goodshepherd20 Published export 已唯讀核對；續辦 CR-A-016 fresh plan、只新增與稽核補開核對。F12 首註冊仍待三個合格測試主體及正式部署入口。外部雙模型審查未完成",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
