@@ -50,11 +50,11 @@ public sealed class LifecycleReadinessLiveTests(ITestOutputHelper output)
         output.WriteLine("G4-2 Published contract rejected before business-row I/O.");
     }
 
-    /// <summary>G4-4 快照讀取先驗核 published shape，Pending 唯一鍵時不得查詢或寫入快照列。</summary>
+    /// <summary>G4-4 快照讀取驗核現行 published shape 後只讀查詢固定測試 scope，不執行任何業務寫入。</summary>
     [Fact]
     [Trait("Category", "LiveGS2")]
     [Trait("WP", "G4-4-D365")]
-    public async Task DashboardSnapshot_PendingPublishedKeyRejectsBeforeRowRead()
+    public async Task DashboardSnapshot_ReadsTestScopeWithoutWriting()
     {
         using var handle = G1ApplicationLiveLock.OpenD365("G4-4-D365");
         var tenant = QuotaLedgerLiveTests.ReadTenant(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage"));
