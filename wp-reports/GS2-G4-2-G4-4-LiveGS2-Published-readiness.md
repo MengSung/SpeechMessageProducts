@@ -11,3 +11,8 @@
 
 ## 2026-12-15 00:39 Asia/Taipei (UTC+08:00)｜G4-4 組合管線離線回歸
 使用共用安全入口執行 CompositionTests，84／84 通過，確認測試站組態下 G4-4 服務可解析，正式 DI 不註冊測試權威替身，缺平台 Account／DataBindingId 時仍維持拒絕。完整 TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g44-offline-current\tests_net10.0_20261215003927.trx`。此為離線組合證據，不取代 goodshepherd20 正式平台範圍的自有表 LiveGS2。
+
+## 2026-12-15 02:24 Asia/Taipei (UTC+08:00)｜儀表板端點離線契約複驗
+使用共用安全測試入口以 Release、無 D365 連線模式重跑 `DashboardEndpointTests`，15／15 通過，0 失敗、0 略過。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g44-dashboard-followup-20261215\tests_net10.0_20261215022412.trx`。這不取代核定平台 Account／DataBindingId 與 Published 自有表 LiveGS2 讀回，G4-4 維持「實機待補（資料端未接）」。
+
+外部雙模型審查因供應商額度不足未完成。
