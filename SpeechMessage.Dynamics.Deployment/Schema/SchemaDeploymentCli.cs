@@ -23,6 +23,7 @@
  * complete-created-audit 另須 --published 歷史回執，沿用同一寫鎖與原單雜湊。只補本輪新建欄位的稽核旗標，不修改欄型或其他metadata。
  * apply 須帶原線上計畫與核定 --plan-sha256；用計畫同目錄的固定 before 重算所有清冊後，才借 G1-0b 合批
  * 環境鎖及組織寫鎖，再以一個 SDK 租約作業。合批環境鎖放在機器的 GS2 協作目錄；其他階段維持原鎖路徑。
+ * goodshepherd20 合批 apply 若依使用者核定改採通知協調，須明確帶 --coordination-notified；此路徑只略過共用環境標記鎖，仍保留本機組織寫鎖、原計畫重算與單次 SDK lease。
  * 引擎保存逐項讀回及故障，仍有待建索引或缺失一律回非零。
  * --phase 11-dateonly-recovery-5bbd7278 專供已回執事件，餘下唯一日期欄須驗八份原件、鮮讀、UI 及兩把寫鎖。
  * 固定 G3-0 事件的唯讀命令只重播十六份已鎖定的本機證據，另寫 371 筆尚缺操作與六個待驗檢視。
@@ -87,7 +88,7 @@ internal static class SchemaDeploymentCli
         string? artifactRoot, TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
         if (!Parse(args, target.Name, out var command, out var schemaPaths, out var planPath, out var beforePath,
-                out var publishedPath, out var phase, out var approvedHash)
+                out var publishedPath, out var phase, out var approvedHash, out var coordinationNotified)
             || phase is not null && target.Kind != "test")
         {
             output.WriteLine("Schema command arguments are invalid or not allowlisted.");
@@ -138,7 +139,7 @@ internal static class SchemaDeploymentCli
             EnsureNoLinks(organizationArtifacts);
             if (phase == ChangeOrderBatchPhase)
                 return RunChangeOrderBatch(command, organizationArtifacts, schemaPaths, beforePath, planPath, publishedPath,
-                    approvedHash, target, catalog, connector, output, report, writeLockTimeout, cancellationToken);
+                    approvedHash, coordinationNotified, target, catalog, connector, output, report, writeLockTimeout, cancellationToken);
 
             var schemaPath = schemaPaths.SingleOrDefault();
             if (phase is G4ProductPhase.PlatformFirstOption or G5ProductPhase.FirstOption)
@@ -375,7 +376,7 @@ internal static class SchemaDeploymentCli
     /// 另以計畫的原始 before 重算。暫存資料隸屬本次呼叫，檔案由 SchemaFiles 同步關閉。
     /// </summary>
     private static int RunChangeOrderBatch(string command, string organizationArtifacts, List<string> schemaPaths,
-        string? beforePath, string? planPath, string? publishedPath, string? approvedHash, OrganizationDefinition target,
+        string? beforePath, string? planPath, string? publishedPath, string? approvedHash, bool coordinationNotified, OrganizationDefinition target,
         OrganizationCatalog catalog, IOrganizationConnector connector, TextWriter output, Action<Exception> report,
         TimeSpan? writeLockTimeout, CancellationToken cancellationToken)
     {
@@ -396,7 +397,7 @@ internal static class SchemaDeploymentCli
         cancellationToken.ThrowIfCancellationRequested();
         if (beforePath is null)
             return RunLiveChangeOrderBatch(command, organizationArtifacts, definitions, planPath, approvedHash, publishedPath, target, catalog,
-                connector, output, report, writeLockTimeout, cancellationToken);
+                coordinationNotified, connector, output, report, writeLockTimeout, cancellationToken);
 
         var before = SchemaFiles.ReadBeforeSnapshot(beforePath);
         cancellationToken.ThrowIfCancellationRequested();
@@ -430,6 +431,7 @@ internal static class SchemaDeploymentCli
     /// </summary>
     private static int RunLiveChangeOrderBatch(string command, string organizationArtifacts, List<SchemaDefinition> definitions,
         string? planPath, string? approvedHash, string? historicalPath, OrganizationDefinition target, OrganizationCatalog catalog,
+        bool coordinationNotified,
         IOrganizationConnector connector, TextWriter output, Action<Exception> report, TimeSpan? writeLockTimeout,
         CancellationToken cancellationToken)
     {
@@ -462,7 +464,7 @@ internal static class SchemaDeploymentCli
         var historical = command == "complete-created-audit" ? SchemaFiles.ReadBeforeSnapshot(historicalPath!) : null;
         var shared = command is "apply" or "complete-created-audit" ? DeploymentCli.GetSharedOrganizationLockDirectory() : null;
         var remaining = TimeSpan.Zero;
-        using var environmentLock = shared is null ? null : BorrowChangeOrderBatchEnvironmentLock(
+        using var environmentLock = shared is null || coordinationNotified ? null : BorrowChangeOrderBatchEnvironmentLock(
             GetChangeOrderBatchEnvironmentLockDirectory(shared), DateTimeOffset.UtcNow, out remaining);
         using var deadline = environmentLock is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline?.CancelAfter(remaining);
@@ -1055,15 +1057,23 @@ internal static class SchemaDeploymentCli
 
     /// <summary>只接受唯一組織與明確命令／選項組合。僅變更單合批可重複 --schema，其他重複或未知參數均在讀檔前拒絕。</summary>
     private static bool Parse(string[] args, string expectedOrganization, out string command, out List<string> schemas,
-        out string? plan, out string? before, out string? published, out string? phase, out string? approvedHash)
+        out string? plan, out string? before, out string? published, out string? phase, out string? approvedHash,
+        out bool coordinationNotified)
     {
         command = args[0]; schemas = []; plan = null; before = null; published = null; phase = null; approvedHash = null;
+        coordinationNotified = false;
         if (command is not ("plan" or "apply" or "verify" or "export-metadata" or "inspect-weekly-attendance-link" or "smoke" or "complete-created-audit")) return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? organization = null;
         for (var index = 1; index < args.Length; index++)
         {
             var option = args[index];
+            if (option == "--coordination-notified")
+            {
+                if (!seen.Add(option)) return false;
+                coordinationNotified = true;
+                continue;
+            }
             if (option is not ("--org" or "--schema" or "--plan" or "--before" or "--published" or "--phase" or "--plan-sha256")
                 || (!seen.Add(option) && option != "--schema") || index + 1 >= args.Length
                 || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith("--", StringComparison.Ordinal)) return false;
@@ -1087,6 +1097,8 @@ internal static class SchemaDeploymentCli
             else return false;
         }
         if (!string.Equals(organization, expectedOrganization, StringComparison.Ordinal)) return false;
+        if (coordinationNotified && (command != "apply" || expectedOrganization != "goodshepherd20" || phase != ChangeOrderBatchPhase))
+            return false;
         if (phase == ChangeOrderBatchPhase)
             return expectedOrganization == "goodshepherd20" && schemas.Count > 0 &&
                 (command == "plan" && plan is null && published is null && approvedHash is null ||
