@@ -941,6 +941,10 @@ internal static class LaneBComposition
             organizationId != D365CalendarAuthority.GoodsShepherd20Organization)
             return;
 
+        // 已驗身分與原通道必須由本次 scope 提供，缺少交易權威時不可開啟排程。
+        if (services.Any(item => item.ServiceType == typeof(IReminderCommitAuthority)))
+            services.TryAddScoped<IReminderDeliveryStore, D365ReminderDeliveryStore>();
+
         services.TryAddScoped<D365CalendarAuthority>(provider =>
         {
             var deployment = provider.GetRequiredService<SchedulingOptions>();
