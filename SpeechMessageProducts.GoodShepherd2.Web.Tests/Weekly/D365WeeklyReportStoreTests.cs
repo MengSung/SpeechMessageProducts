@@ -1,9 +1,9 @@
 /*
 檔案整體說明
-目的與定位：驗證 G2-2 D365 週報 writer 在接觸 Dataverse 前守住同交易出席列上限。
+目的與定位：驗證 G2-2 D365 週報 writer 的交易上限與 UserLocal DateOnly UTC 讀回轉換。
 主要功能與流程：以合成組織、教會、週鍵、牧養路徑及 251 個不同出席 ID 建立真實 Core WeeklyReport，再呼叫正式 D365WeeklyReportStore。測試確認請求在 D365 lease 與歷史 List mapping 讀取前被拒絕。
 使用邊界與維護：單案持有 strict manager 與 mapping mock，沒有服務連線、租約、SDK Entity、輸入本文或背景工作。250 筆上限保證單次 ExecuteTransaction 的週報與所有出席 Lookup 全有或全無，超限時不得拆成多筆提交。
-失敗注入與決定性斷言：用超過固定交易容量一筆的輸入觸發 fail closed，並以 strict mock 的零呼叫斷言證明拒絕早於 D365 和歷史來源 I/O。
+失敗注入與決定性斷言：用超過固定交易容量一筆的輸入觸發 fail closed，並以 strict mock 的零呼叫斷言證明拒絕早於 D365 和歷史來源 I/O。另以合成 D365 UTC 前一日 16:00 回讀值斷言轉換為台北週日，並拒絕本機 Kind 與錯誤週日。
 */
 using Moq;
 using Microsoft.Crm.Sdk.Messages;
@@ -25,6 +25,27 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Weekly;
 /// <summary>保護週報與所有出席 Lookup 在單一 D365 交易中的固定有界容量。</summary>
 public sealed class D365WeeklyReportStoreTests
 {
+    /// <summary>
+    /// 保護 Dataverse UserLocal／DateOnly 在 SDK 回傳前一日 UTC 時，依台北時區還原同一業務日期。
+    /// 同時驗證未指定 Kind 的合成日期維持本地曆日，並拒絕本機時區值及錯週日。
+    /// </summary>
+    [Fact]
+    public void IsWeekDate_ConvertsUserLocalDateOnlyFromUtcToTaipeiDate()
+    {
+        var organization = D365WeeklyDirectories.GoodShepherd20Organization;
+        var period = new WeeklyPeriod(new WeeklyScope(organization, Guid.NewGuid()), new DateTime(2026, 12, 20));
+        var clock = new ChurchClock();
+
+        Assert.True(D365WeeklyReportStore.IsWeekDate(
+            new DateTime(2026, 12, 19, 16, 0, 0, DateTimeKind.Utc), period, clock));
+        Assert.True(D365WeeklyReportStore.IsWeekDate(
+            new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Unspecified), period, clock));
+        Assert.False(D365WeeklyReportStore.IsWeekDate(
+            new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Local), period, clock));
+        Assert.False(D365WeeklyReportStore.IsWeekDate(
+            new DateTime(2026, 12, 20, 16, 0, 0, DateTimeKind.Utc), period, clock));
+    }
+
     /// <summary>出席參照超過原子交易上限時，在查歷史 List 或借 SDK lease 前拒絕。</summary>
     [Fact]
     public async Task CreateOnce_RejectsAttendanceTransactionOver250BeforeDataAccess()

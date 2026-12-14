@@ -270,7 +270,7 @@ internal sealed class D365WeeklyReportStore : IWeeklyReportStore
             row.GetAttributeValue<string>(ReportKey) != $"{period.Scope.ChurchId:N}_{groupId:N}_{period.WeekKey}" ||
             row.GetAttributeValue<DateTime?>(ReportSubmitted) is not { } submitted ||
             submitted.Kind == DateTimeKind.Local ||
-            row.GetAttributeValue<DateTime?>(ReportSunday) is not { } sunday || !IsWeekDate(sunday, period) ||
+            row.GetAttributeValue<DateTime?>(ReportSunday) is not { } sunday || !IsWeekDate(sunday, period, clock) ||
             row.GetAttributeValue<string>(PrayerField) is { Length: > WeeklySubmission.MaximumTextLength } ||
             row.GetAttributeValue<string>(NotesField) is { Length: > WeeklySubmission.MaximumTextLength } ||
             row.GetAttributeValue<int?>(PresentField) is not { } present ||
@@ -414,7 +414,7 @@ internal sealed class D365WeeklyReportStore : IWeeklyReportStore
                 row.GetAttributeValue<EntityReference>(ReportList) is not { LogicalName: "list", Id: var listId } ||
                 !mappingByList.TryGetValue(listId, out var mapping) ||
                 row.GetAttributeValue<string>(ReportWeek) != period.WeekKey ||
-                row.GetAttributeValue<DateTime?>(ReportSunday) is not { } sunday || !IsWeekDate(sunday, period) ||
+                row.GetAttributeValue<DateTime?>(ReportSunday) is not { } sunday || !IsWeekDate(sunday, period, clock) ||
                 row.GetAttributeValue<string>(ReportKey) != $"{period.Scope.ChurchId:N}_{mapping.NodeId:N}_{period.WeekKey}" ||
                 row.GetAttributeValue<string>(ExpiresField) != ExpiryWeek(period) ||
                 row.GetAttributeValue<OptionSetValue>(RetentionField) is not { Value: RetentionActive } ||
@@ -651,8 +651,15 @@ internal sealed class D365WeeklyReportStore : IWeeklyReportStore
         DateTime.SpecifyKind(value, DateTimeKind.Utc) >= startUtc && DateTime.SpecifyKind(value, DateTimeKind.Utc) < endUtc;
 
     /// <summary>只接受 exact 台北週日鍵與當週 UserLocal DateOnly 值。</summary>
-    private static bool IsWeekDate(DateTime value, WeeklyPeriod period) =>
-        value.Kind != DateTimeKind.Local && value.Date == period.LocalSunday.Date;
+    internal static bool IsWeekDate(DateTime value, WeeklyPeriod period, IChurchClock clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        if (value.Kind == DateTimeKind.Local) return false;
+        var localDate = value.Kind == DateTimeKind.Utc
+            ? clock.ToChurchTime(value, Taipei).Date
+            : value.Date;
+        return localDate == period.LocalSunday.Date;
+    }
 
     /// <summary>以台北當前伺服器週鍵判定已到期報告，過期資料不能繼續供儀表或區長推播使用。</summary>
     private bool IsPastRetention(WeeklyPeriod period) =>

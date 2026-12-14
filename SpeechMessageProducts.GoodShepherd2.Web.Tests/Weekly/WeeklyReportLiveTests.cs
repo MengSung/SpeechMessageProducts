@@ -3,16 +3,16 @@
 目的與定位：G2-2 在 goodshepherd20 的 LiveGS2 驗收，使用 F12 已確認的 g201 教會與正式週報資料端，
 驗證 D365 週報同鍵並行建立、權威讀回，以及完整快照的 Create／RowVersion CAS Update。
 主要流程：先排他取得線 B D365 鎖，載入原有 D365 測試站組態與受限 F12 清冊，核對固定組織、教會旗標、
-週報 Published 欄鍵、有效歷史 List、牧養路徑與 F8 小組 Create 權限。僅選本週沒有週報且沒有簽到資料的
+以本輪兩層牧養節點與 List，使用下一週合成期間通過歷史時間界線。只驗本輪沒有週報與簽到的
 正式小組，先讀回空快照基線，再保存不含連線設定的本輪意圖。接著以原週報 ID／鍵並行建立及重送，
 讀回原文、路徑和主鍵，再以快照版本 1、2 驗證建立與 RowVersion CAS 更新。
 清理只刪除可逐欄確認屬於本輪的快照和週報；週報刪除前必須確認沒有任何出席列引用它。若資料衝突、
-結果未知或讀回欄位變更，保留原意圖並停止擴大清理。既有教會、牧養節點、List、Contact、權限與出席列不建立、不改寫。
+結果未知或讀回欄位變更，保留原意圖並停止擴大清理。額外測資於確認解除引用後按原主鍵反序清理，F8 授權另由第二輪驗證。
 使用邊界與維護：只允許 goodshepherd20 與 g201，使用本站既有測試組態，不連 LINE、不部署、不操作結構，
-也不輸出或複製 User Secrets／連線字串。D365 鎖、服務提供者、SDK pool、診斷物件及證據串流各由本案例
+也不輸出或複製 User Secrets／連線字串。歷史失敗的清理案例只讀既有證據中的主鍵與標記，逐欄比對完全一致才按 RowVersion 移除。D365 鎖、服務提供者、SDK pool、證據串流各由本案例
 唯一擁有者釋放；SDK 租約由共用 lease owner 於每次同步操作後歸還。所有測試資料含隨機本輪標記並有界於單一
-教會和當週，沒有快取、Session 狀態或背景工作。
-失敗處理與驗證：未取得鎖、清冊、schema、F8、空基線或唯一無簽到小組時，在寫入前拒絕。交易逾時只能沿
+教會和合成週期，沒有快取、Session 狀態或背景工作。
+失敗處理與驗證：未取得鎖、清冊、schema、空基線或唯一無簽到小組時，在寫入前拒絕。交易逾時只能沿
 原正式鍵唯讀對帳；清理僅在主鍵、教會、週鍵、List、內容／版本及唯一鍵全吻合時進行。Category=LiveGS2
 與 WP=G2-2 明確篩選才執行本測試；一般 Release 守門會略過此實機案例。此回執不代表 LINE、F5 推播或手機驗收。
 */
@@ -26,7 +26,6 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
-using SpeechMessage.Access;
 using SpeechMessage.Localization;
 using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.CheckIn;
@@ -36,11 +35,11 @@ using SpeechMessageProducts.GoodShepherd2.Web.Daily;
 using SpeechMessageProducts.GoodShepherd2.Web.Daily.Seed;
 using SpeechMessageProducts.GoodShepherd2.Web.Settings;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
+using SpeechMessageProducts.GoodShepherd2.Web.Tests.Daily;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Weekly;
 using ToolUtilityNameSpace.Dataverse;
 using ToolUtilityNameSpace.DependencyInjection;
-using ToolUtilityNameSpace.Diagnostics;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -51,6 +50,136 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Weekly;
 [Trait("WP", "G2-2")]
 public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
 {
+    /// <summary>
+    /// 對帳前次因正式讀回拒絕而保留的週報意圖。逐欄不符只報欄名並保留資料，
+    /// 全部符合才以讀回的 RowVersion 刪除；不掃描或清理其他週報。
+    /// </summary>
+    [Fact]
+    [Trait("Kind", "D365Readback")]
+    [Trait("WP", "G2-2-Reconcile")]
+    public async Task ReconcileFailedOwnedReportBySavedIntent()
+    {
+        using var liveLock = D365LiveLock.Acquire();
+        var f12 = ReadF12Identities();
+        var intentDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "SpeechMessage", "evidence", "gs2", "G2-2",
+            "weekly-writer-live-799b47672efd438590f3244e20439596");
+        var intent = JsonSerializer.Deserialize<LiveIntent>(File.ReadAllBytes(Path.Combine(intentDirectory, "report-intent.json")))
+            ?? throw new InvalidOperationException("保存的 G2-2 原週報意圖無效。");
+        using var mappingDocument = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(intentDirectory, "mapping.json")));
+        var mapping = mappingDocument.RootElement;
+        var areaId = mapping.GetProperty("area").GetGuid();
+        var groupId = mapping.GetProperty("group").GetGuid();
+        var listId = mapping.GetProperty("list").GetGuid();
+        if (intent.F12Code != "g201" || intent.AccountId != f12.AccountId ||
+            intent.ReportId == Guid.Empty || areaId == Guid.Empty || groupId != intent.GroupId || listId != intent.ListId)
+            throw new InvalidOperationException("G2-2 保存意圖不屬於原 g201 本輪範圍。");
+
+        var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
+        using var configurationOwner = (IDisposable)configuration;
+        await using var provider = new ServiceCollection().AddToolUtility(configuration, Product)
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var manager = provider.GetRequiredService<IDataverseConnectionManager>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var token = deadline.Token;
+        GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, service =>
+        {
+            AttendanceLiveTests.VerifyTestChurch(service, intent.AccountId, token);
+            var period = WeeklyPeriod.At(new WeeklyScope(Organization, intent.AccountId), new ChurchClock(), intent.StartedAtUtc);
+            if (period.WeekKey != intent.WeekKey)
+                throw new InvalidOperationException("保存的週報意圖週鍵與原提交時間不一致。");
+            var ownedReportQuery = new QueryExpression("new_group_present_weekly_report")
+            {
+                TopCount = 2,
+                ColumnSet = new ColumnSet("new_name", "new_list_group_present_weekly_report", "new_sunday_date", "new_weekkey",
+                    "new_submittedon", "new_nodepath", "new_dedupekey", "new_gs2presentcount",
+                    "new_gs2newcomercount", "new_gs2prayer", "new_gs2notes", "new_gs2expiresweek",
+                    "new_gs2retentionstatus", "new_nodepathsnapshot", "statecode", "versionnumber")
+            };
+            ownedReportQuery.Criteria.AddCondition("new_group_present_weekly_reportid", ConditionOperator.Equal, intent.ReportId);
+            var ownedReports = service.RetrieveMultiple(ownedReportQuery).Entities;
+            if (ownedReports.Count == 0)
+            {
+                var orphanedAttendance = new QueryExpression("new_present_record")
+                {
+                    TopCount = 1,
+                    ColumnSet = new ColumnSet(false)
+                };
+                orphanedAttendance.Criteria.AddCondition("new_group_present_weekly_report_prese",
+                    ConditionOperator.Equal, intent.ReportId);
+                Assert.Empty(service.RetrieveMultiple(orphanedAttendance).Entities);
+                output.WriteLine("保存意圖的原週報主鍵已不存在，且無出席關聯，對帳確認零殘留。");
+                return true;
+            }
+            var row = Assert.Single(ownedReports);
+            var expectedName = $"Gs2Weekly:{intent.AccountId:N}:{groupId:N}:{period.WeekKey}";
+            var expectedPath = $"{areaId:N}/{groupId:N}";
+            var expectedSnapshot = JsonSerializer.Serialize(new
+            {
+                Version = 1,
+                OrganizationId = Organization,
+                ChurchId = intent.AccountId,
+                WeekKey = period.WeekKey,
+                GroupId = groupId,
+                Nodes = new[]
+                {
+                    new { Id = areaId, ParentId = (Guid?)null, Name = $"B22-{intent.Tag}-0" },
+                    new { Id = groupId, ParentId = (Guid?)areaId, Name = $"B22-{intent.Tag}-1" }
+                }
+            });
+            var mismatches = new List<string>();
+            void Check(bool matches, string field) { if (!matches) mismatches.Add(field); }
+            Check(row.Id == intent.ReportId && row.LogicalName == "new_group_present_weekly_report", "new_group_present_weekly_reportid");
+            Check(row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0, "statecode");
+            Check(row.GetAttributeValue<EntityReference>("new_list_group_present_weekly_report") is
+                { LogicalName: "list", Id: var actualList } && actualList == listId, "new_list_group_present_weekly_report");
+            Check(row.GetAttributeValue<string>("new_name") == expectedName, "new_name");
+            Check(row.GetAttributeValue<string>("new_weekkey") == period.WeekKey, "new_weekkey");
+            Check(row.GetAttributeValue<string>("new_dedupekey") == $"{intent.AccountId:N}_{groupId:N}_{period.WeekKey}", "new_dedupekey");
+            var storedSunday = row.GetAttributeValue<DateTime?>("new_sunday_date");
+            Check(storedSunday is { } sunday && D365WeeklyReportStore.IsWeekDate(sunday, period, new ChurchClock()), "new_sunday_date");
+            if (storedSunday is { } diagnosticSunday)
+                output.WriteLine("new_sunday_date actual={0:o} kind={1} expected-taipei={2:yyyy-MM-dd}", diagnosticSunday, diagnosticSunday.Kind, period.LocalSunday);
+            Check(row.GetAttributeValue<DateTime?>("new_submittedon") is { } submitted &&
+                DateTime.SpecifyKind(submitted, DateTimeKind.Utc).Ticks ==
+                DateTime.SpecifyKind(intent.StartedAtUtc.UtcDateTime.AddTicks(-(intent.StartedAtUtc.UtcDateTime.Ticks % TimeSpan.TicksPerSecond)), DateTimeKind.Utc).Ticks,
+                "new_submittedon");
+            Check(row.GetAttributeValue<string>("new_nodepath") == expectedPath, "new_nodepath");
+            Check(row.GetAttributeValue<string>("new_nodepathsnapshot") == expectedSnapshot, "new_nodepathsnapshot");
+            Check(row.GetAttributeValue<int?>("new_gs2presentcount") == 3, "new_gs2presentcount");
+            Check(row.GetAttributeValue<int?>("new_gs2newcomercount") == 1, "new_gs2newcomercount");
+            Check(row.GetAttributeValue<string>("new_gs2prayer") == "G2-2 LiveGS2 synthetic prayer " + intent.Tag, "new_gs2prayer");
+            Check(row.GetAttributeValue<string>("new_gs2notes") == "G2-2 LiveGS2 synthetic note " + intent.Tag, "new_gs2notes");
+            var storedExpiry = row.GetAttributeValue<string>("new_gs2expiresweek");
+            var expectedExpiry = period.LocalSunday.AddDays(52 * 7).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            Check(storedExpiry == expectedExpiry, "new_gs2expiresweek");
+            output.WriteLine("new_gs2expiresweek actual={0} expected={1}", storedExpiry, expectedExpiry);
+            Check(row.GetAttributeValue<OptionSetValue>("new_gs2retentionstatus")?.Value == RetentionActive, "new_gs2retentionstatus");
+            if (mismatches.Count != 0)
+            {
+                output.WriteLine("原主鍵逐欄不符：" + string.Join(",", mismatches));
+                throw new InvalidOperationException("保存的 G2-2 週報與目前讀回不完全相符，保留資料供人工對帳。");
+            }
+
+            var attendance = new QueryExpression("new_present_record") { TopCount = 1, ColumnSet = new ColumnSet(false) };
+            attendance.Criteria.AddCondition("new_group_present_weekly_report_prese", ConditionOperator.Equal, intent.ReportId);
+            Assert.Empty(service.RetrieveMultiple(attendance).Entities);
+            if (string.IsNullOrWhiteSpace(row.RowVersion))
+                throw new InvalidOperationException("G2-2 原週報缺少 RowVersion，拒絕清理。");
+            service.Execute(new DeleteRequest
+            {
+                Target = new EntityReference(row.LogicalName, row.Id) { RowVersion = row.RowVersion },
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+            var remaining = new QueryExpression(row.LogicalName) { TopCount = 1, ColumnSet = new ColumnSet(false) };
+            remaining.Criteria.AddCondition("new_group_present_weekly_reportid", ConditionOperator.Equal, intent.ReportId);
+            Assert.Empty(service.RetrieveMultiple(remaining).Entities);
+            output.WriteLine("原週報 intent 主鍵逐欄確認，RowVersion 清理後零殘留。");
+            return true;
+        }, token);
+    }
+
+
     private const string Product = "GoodShepherd2";
     private const string F12Code = "g201";
     private const string ManifestPath = @"C:\ProgramData\SpeechMessage\evidence\gs2\G1-7\cx008-g201-handoff\g201.json";
@@ -76,13 +205,12 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
-        await using var diagnostics = new ExceptionDiagnostics(Path.Combine(evidenceDirectory, "Logs"),
-            outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
         await using var services = new ServiceCollection().AddToolUtility(configuration, Product)
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var manager = services.GetRequiredService<IDataverseConnectionManager>();
 
-        var instant = DateTimeOffset.UtcNow;
+        // List 的建立與修改必須早於該週週日，故移動合成業務週期，保留 D365 真實時間。
+        var instant = DateTimeOffset.UtcNow.AddDays(7);
         var clock = new ChurchClock();
         var scheduling = new SchedulingOptions(Product, Organization,
             "Server=127.0.0.1,1;Database=GoodShepherd2Platform;Integrated Security=true;Encrypt=true;Connect Timeout=1");
@@ -93,7 +221,18 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
         var reports = new D365WeeklyReportStore(manager, deployment, clock, directories, trees, identityReader);
         var snapshots = new D365WeeklySnapshotStore(manager, deployment);
         var attendance = new D365AttendanceWeeklyStore(clock, manager, scheduling);
-        var access = new DataverseAccessPolicy(token => new AccessLease(manager.Acquire(token)), diagnostics, Product);
+        var area = Node(f12.AccountId, tag, 0);
+        var group = Node(f12.AccountId, tag, 1);
+        group["new_parentnodeid"] = area.ToEntityReference();
+        var list = new Entity("list", Guid.NewGuid())
+        {
+            ["listname"] = "B22-" + tag,
+            ["new_pastoralnodeid"] = group.ToEntityReference(),
+            ["createdfromcode"] = new OptionSetValue(2),
+            ["type"] = false
+        };
+        Entity[] fixtures = [area, group, list];
+        bool attempted = false;
 
         WeeklyPeriod? period = null;
         WeeklyReport? candidate = null;
@@ -116,6 +255,22 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
 
         try
         {
+            await WriteNewJsonAsync(Path.Combine(evidenceDirectory, "mapping.json"),
+                new { tag, church = f12.AccountId, area = area.Id, group = group.Id, list = list.Id }, deadline.Token);
+            GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, service =>
+            {
+                AttendanceLiveTests.VerifyTestChurch(service, f12.AccountId, deadline.Token);
+                var transaction = new ExecuteTransactionRequest { Requests = [], ReturnResponses = true };
+                foreach (var row in fixtures)
+                {
+                    Assert.Empty(service.RetrieveMultiple(ExactFixture(row)).Entities);
+                    transaction.Requests.Add(new CreateRequest { Target = row });
+                }
+                attempted = true;
+                var result = Assert.IsType<ExecuteTransactionResponse>(service.Execute(transaction));
+                Assert.Equal(3, result.Responses.Count);
+                return true;
+            }, deadline.Token);
             period = WeeklyPeriod.At(new WeeklyScope(Organization, f12.AccountId), clock, instant);
             try
             {
@@ -157,24 +312,22 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
             foreach (var mapping in mappings.Rows)
             {
                 deadline.Token.ThrowIfCancellationRequested();
+                if (mapping.NodeId != group.Id || mapping.ListId != list.Id) continue;
                 var path = tree.FindPath(mapping.NodeId);
                 if (path is null || path.Nodes.Count < 2 || mapping.ListId == Guid.Empty) continue;
                 if (await reports.FindAsync(period.Value, mapping.NodeId, deadline.Token) is not null)
                     continue;
+                // 週報依節點識別，G2-1 原始出席查詢依同輪映射後的 List 主鍵限縮。
                 if ((await attendance.ReadWeekAsync(new AttendanceScope(Organization, f12.AccountId),
-                    period.Value.LocalSunday, null, mapping.NodeId, deadline.Token)).Count != 0)
+                    period.Value.LocalSunday, null, mapping.ListId, deadline.Token)).Count != 0)
                     continue;
                 groups.Add((new WeeklyGroup(period.Value.Scope, mapping.NodeId, path.Nodes[^2].Id), path, mapping.ListId));
                 break;
             }
             var selected = Assert.Single(groups);
             listId = selected.ListId;
-            var decision = await access.AuthorizeAsync(new Actor(f12.ContactId, f12.AccountId, Product),
-                D365WeeklyAccessAuthority.FeatureCode, AccessOperation.Create,
-                new DataScope(f12.AccountId, null, selected.Group.GroupId), deadline.Token);
-            if (!decision.Allowed || decision.Scope != ScopeLevel.Group)
-                throw new InvalidOperationException("G2-2 F8 Group Create was not confirmed for the selected g201 group.");
-
+            Assert.Equal(area.Id, selected.Path.Nodes[^2].Id);
+            // 僅以自有表入口驗證資料層，完整操作者授權由第二輪使用實際指派驗證。
             candidate = new WeeklyReport(Guid.NewGuid(), period.Value, selected.Group, selected.Path, instant,
                 new WeeklySubmission(3, 1, "G2-2 LiveGS2 synthetic prayer " + tag,
                     "G2-2 LiveGS2 synthetic note " + tag), Array.Empty<Guid>());
@@ -242,6 +395,25 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
             cleanupFailure = exception;
         }
 
+        if (attempted && (!reportWriteAttempted || reportRemoved))
+        {
+            try
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                GoodShepherd2SchedulingCrmLease.Execute(manager, Organization, service =>
+                {
+                    AttendanceLiveTests.VerifyTestChurch(service, f12.AccountId, cleanup.Token);
+                    CleanupFixtures(service, fixtures);
+                    return true;
+                }, cleanup.Token);
+                output.WriteLine("本輪兩層牧養節點與 List 殘留 0。");
+            }
+            catch (Exception error)
+            {
+                cleanupFailure = cleanupFailure is null ? error : new AggregateException(cleanupFailure, error);
+            }
+        }
+
         var receipt = new LiveReceipt(DateTimeOffset.UtcNow, F12Code, stage, concurrentReturns, reportReadBackCount,
             reportRemoved, snapshotRemoved, operationFailure?.GetType().Name, cleanupFailure?.GetType().Name,
             snapshotSchemaDiagnostic, mappingCount, pastoralNodeCount);
@@ -266,6 +438,78 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
         if (operationFailure is not null) throw new InvalidOperationException("G2-2 LiveGS2 failed during " + stage + ".", operationFailure);
         if (cleanupFailure is not null) throw new InvalidOperationException("G2-2 LiveGS2 exact cleanup failed.", cleanupFailure);
         Assert.True(reportRemoved && snapshotRemoved);
+    }
+
+    /// <summary>每個節點使用新主鍵與本輪名稱。父節點只由呼叫端以同批實體連結。</summary>
+    private static Entity Node(Guid church, string tag, int level)
+    {
+        var id = Guid.NewGuid();
+        return new Entity("new_pastoralnode", id)
+        {
+            ["new_name"] = $"B22-{tag}-{level}", ["new_code"] = id.ToString("N"),
+            ["new_tenantid"] = new EntityReference("account", church),
+            ["new_level"] = level, ["new_isactive"] = new OptionSetValue(100000001)
+        };
+    }
+
+    /// <summary>查詢只讀本輪主鍵、標記、範圍及版本，排除同名異列被誤刪。</summary>
+    private static QueryExpression ExactFixture(Entity row)
+    {
+        var query = new QueryExpression(row.LogicalName)
+        {
+            ColumnSet = row.LogicalName == "list"
+                ? new ColumnSet("listname", "new_pastoralnodeid", "versionnumber")
+                : new ColumnSet("new_name", "new_code", "new_tenantid", "new_parentnodeid", "versionnumber"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition(row.LogicalName + "id", ConditionOperator.Equal, row.Id);
+        return query;
+    }
+
+    /// <summary>先拒絕殘留的週報與出席關聯，再以本輪名稱、原始主鍵、父鍵及版本反序交易刪除。</summary>
+    private static void CleanupFixtures(IOrganizationService service, Entity[] fixtures)
+    {
+        foreach (var (table, link) in new[]
+        {
+            ("new_group_present_weekly_report", "new_list_group_present_weekly_report"),
+            ("new_present_record", "new_list_new_present_record")
+        })
+        {
+            var query = new QueryExpression(table) { TopCount = 1, ColumnSet = new ColumnSet(false) };
+            query.Criteria.AddCondition(link, ConditionOperator.Equal, fixtures[2].Id);
+            Assert.Empty(service.RetrieveMultiple(query).Entities);
+        }
+        var transaction = new ExecuteTransactionRequest { Requests = [], ReturnResponses = true };
+        foreach (var row in fixtures.Reverse())
+        {
+            var found = service.RetrieveMultiple(ExactFixture(row));
+            if (found.Entities.Count == 0) continue;
+            var actual = Assert.Single(found.Entities);
+            Assert.Equal(row.Id, actual.Id);
+            foreach (var key in row.LogicalName == "list" ? new[] { "listname", "new_pastoralnodeid" }
+                : new[] { "new_name", "new_code", "new_tenantid", "new_parentnodeid" })
+            {
+                row.Attributes.TryGetValue(key, out var expected);
+                actual.Attributes.TryGetValue(key, out var value);
+                if (expected is EntityReference reference)
+                {
+                    var target = Assert.IsType<EntityReference>(value);
+                    Assert.Equal(reference.Id, target.Id);
+                    Assert.Equal(reference.LogicalName, target.LogicalName);
+                }
+                else Assert.Equal(expected, value);
+            }
+            Assert.False(string.IsNullOrEmpty(actual.RowVersion));
+            transaction.Requests.Add(new DeleteRequest
+            {
+                Target = new EntityReference(row.LogicalName, row.Id) { RowVersion = actual.RowVersion },
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+        }
+        if (transaction.Requests.Count > 0)
+            Assert.IsType<ExecuteTransactionResponse>(service.Execute(transaction));
+        foreach (var row in fixtures)
+            Assert.Empty(service.RetrieveMultiple(ExactFixture(row)).Entities);
     }
 
     /// <summary>解析唯讀的 F12 g201 回執，只接受唯一已確認的教會 Account 與 Contact。</summary>
@@ -376,7 +620,7 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
             row.GetAttributeValue<EntityReference>("new_list_group_present_weekly_report") is not
                 { LogicalName: "list", Id: var actualList } || actualList != listId ||
             row.GetAttributeValue<string>("new_name") != $"Gs2Weekly:{expected.Period.Scope.ChurchId:N}:{expected.GroupId:N}:{expected.Period.WeekKey}" ||
-            row.GetAttributeValue<DateTime?>("new_sunday_date") is not { } sunday || sunday.Date != expected.Period.LocalSunday.Date ||
+            row.GetAttributeValue<DateTime?>("new_sunday_date") is not { } sunday || !D365WeeklyReportStore.IsWeekDate(sunday, expected.Period, new ChurchClock()) ||
             row.GetAttributeValue<string>("new_nodepath") != string.Join("/", expected.Path.Nodes.Select(node => node.Id.ToString("N"))) ||
             row.GetAttributeValue<int?>("new_gs2presentcount") != expected.Content.Present ||
             row.GetAttributeValue<int?>("new_gs2newcomercount") != expected.Content.Newcomers ||
@@ -510,11 +754,4 @@ public sealed class WeeklyReportLiveTests(ITestOutputHelper output)
     /// <summary>清冊只保留本輪固定教會與操作 Contact 的正式識別，不保留 JSON document。</summary>
     private sealed record F12Identities(Guid AccountId, Guid ContactId);
 
-    /// <summary>將共用 lease 暫借給 F8 executor；不擁有 connection pool，按 executor 指示標故障及歸還。</summary>
-    private sealed class AccessLease(IClientLease lease) : IAccessDataverseLease
-    {
-        public IOrganizationService Service => lease.Service;
-        public void MarkFaulted() => lease.MarkFaulted();
-        public void Dispose() => lease.Dispose();
-    }
 }
