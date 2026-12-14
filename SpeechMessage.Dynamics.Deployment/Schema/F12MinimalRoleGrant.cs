@@ -10,7 +10,8 @@
  * 信任邊界與隔離：本型別不接受呼叫者提供的角色名稱、Privilege ID、主體 ID 或組織名稱；身份均由固定
  * goodshepherd20 查詢取得。角色只讀取 OrganizationOwned 的 F12 權限標記表，不授予其他實體權限。
  * 生命週期與失敗處理：SDK 服務由外層單次租約擁有，本型別不快取、不保留背景工作。任何新增／指派後
- * 的不一致都按本次已知識別反向移除指派、權限與新角色；回滾也失敗時保留兩項原始例外供上層診斷。
+ * 的不一致都按本次已知識別反向移除指派、權限與新角色。每個 SDK 步驟在 operation-local 狀態記錄固定
+ * 作業階段與 request 類型，失敗時附於原始例外供受限回執診斷，不替換例外型別或本文。
  * 對 2026-12-15 的特定失敗嘗試，額外受限回收方法只辨識三筆固定 RoleId/BU，先確認所有直接指派
  * 僅屬固定執行者，再依序移除關聯、角色並讀回零殘留；不按名稱廣泛刪除或碰觸其他角色。
  * 驗證方式：部署測試以合成 IOrganizationService 注入錯組織、權限漂移、拒絕者授權、回讀不完整及中途
@@ -31,6 +32,11 @@ namespace SpeechMessage.Dynamics.Deployment.Schema;
 /// <summary>在固定測試複本新建單權限 F12 角色，並只授予兩個指定非管理員測試主體。</summary>
 internal static class F12MinimalRoleGrant
 {
+    /// <summary>本次授權失敗作業階段在原始例外上的固定鍵。</summary>
+    internal const string FailureOperationDataKey = "SpeechMessage.F12.RoleGrant.Operation";
+
+    /// <summary>本次授權失敗 SDK request 類型在原始例外上的固定鍵。</summary>
+    internal const string FailureRequestTypeDataKey = "SpeechMessage.F12.RoleGrant.RequestType";
     internal const string RoleName = "GS2 F12 最小測試讀取";
     internal const string PrivilegeName = "prvReadnew_f12execute";
     internal const string RoleAssignmentRelationship = "systemuserroles_association";
@@ -98,14 +104,17 @@ internal static class F12MinimalRoleGrant
                 ["name"] = RoleName,
                 ["businessunitid"] = new EntityReference("businessunit", businessUnit.Id)
             };
+            attempt.Mark("create-role", "CreateRequest");
             attempt.RoleCreateSubmitted = true;
             if (service.Create(role) != roleId)
                 throw Invalid();
 
+            attempt.Mark("read-created-role-privileges", nameof(RetrieveRolePrivilegesRoleRequest));
             var rolePrivileges = ReadRolePrivileges(service, roleId, ct);
             if (!IsExactPrivilege(rolePrivileges, privilege.Id))
             {
                 ct.ThrowIfCancellationRequested();
+                attempt.Mark("replace-role-privileges", nameof(ReplacePrivilegesRoleRequest));
                 attempt.PrivilegeAddSubmitted = true;
                 service.Execute(new ReplacePrivilegesRoleRequest
                 {
@@ -120,29 +129,46 @@ internal static class F12MinimalRoleGrant
             }
 
             attempt.ExecutorAssignmentSubmitted = true;
-            attempt.ExecutorAssignmentCreated = EnsureRoleAssignment(service, executor.UserId, roleId, ct);
+            attempt.ExecutorAssignmentCreated = EnsureRoleAssignment(service, executor.UserId, roleId,
+                "assign-executor", attempt, ct);
             attempt.OperatorAssignmentSubmitted = true;
-            attempt.OperatorAssignmentCreated = EnsureRoleAssignment(service, operatorPrincipal.UserId, roleId, ct);
+            attempt.OperatorAssignmentCreated = EnsureRoleAssignment(service, operatorPrincipal.UserId, roleId,
+                "assign-operator", attempt, ct);
 
             ct.ThrowIfCancellationRequested();
+            attempt.Mark("readback-role-identity", "RetrieveMultiple");
             if (ReadNamedRole(service, businessUnit.Id, ct)?.RoleId != roleId)
                 throw Invalid();
+            attempt.Mark("readback-role-privileges", nameof(RetrieveRolePrivilegesRoleRequest));
             var finalPrivileges = ReadRolePrivileges(service, roleId, ct);
+            attempt.Mark("readback-executor-effective-privileges", nameof(RetrieveUserPrivilegesRequest));
             var finalExecutor = ReadEffectiveF12(service, executor.UserId, privilege.Id, ct);
+            attempt.Mark("readback-operator-effective-privileges", nameof(RetrieveUserPrivilegesRequest));
             var finalOperator = ReadEffectiveF12(service, operatorPrincipal.UserId, privilege.Id, ct);
+            attempt.Mark("readback-denied-effective-privileges", nameof(RetrieveUserPrivilegesRequest));
             var finalDenied = ReadEffectiveF12(service, denied.UserId, privilege.Id, ct);
+            attempt.Mark("readback-executor-role", "RetrieveMultiple");
+            var executorRoleAssigned = ReadUserRoleIds(service, executor.UserId, ct).Contains(roleId);
+            attempt.Mark("readback-operator-role", "RetrieveMultiple");
+            var operatorRoleAssigned = ReadUserRoleIds(service, operatorPrincipal.UserId, ct).Contains(roleId);
+            attempt.Mark("readback-denied-role", "RetrieveMultiple");
+            var deniedRoleAssigned = ReadUserRoleIds(service, denied.UserId, ct).Contains(roleId);
             if (!IsExactPrivilege(finalPrivileges, privilege.Id) ||
                 finalExecutor != PrivilegeDepth.Global || finalOperator != PrivilegeDepth.Global ||
-                finalDenied is not null ||
-                !ReadUserRoleIds(service, executor.UserId, ct).Contains(roleId) ||
-                !ReadUserRoleIds(service, operatorPrincipal.UserId, ct).Contains(roleId) ||
-                ReadUserRoleIds(service, denied.UserId, ct).Contains(roleId))
+                finalDenied is not null || !executorRoleAssigned || !operatorRoleAssigned || deniedRoleAssigned)
                 throw Invalid();
 
-            if (callerIdProbe is not null &&
-                (!callerIdProbe(executor.UserId) || !callerIdProbe(operatorPrincipal.UserId) ||
-                    callerIdProbe(denied.UserId)))
-                throw Invalid();
+            if (callerIdProbe is not null)
+            {
+                attempt.Mark("callerid-executor-read", "RetrieveMultiple");
+                var executorCanRead = callerIdProbe(executor.UserId);
+                attempt.Mark("callerid-operator-read", "RetrieveMultiple");
+                var operatorCanRead = callerIdProbe(operatorPrincipal.UserId);
+                attempt.Mark("callerid-denied-read", "RetrieveMultiple");
+                var deniedCanRead = callerIdProbe(denied.UserId);
+                if (!executorCanRead || !operatorCanRead || deniedCanRead)
+                    throw Invalid();
+            }
 
             return new(roleId, businessUnit.Id, privilege.Id, executor.UserId, operatorPrincipal.UserId,
                 denied.UserId, attempt.RoleCreateSubmitted, attempt.PrivilegeAddSubmitted,
@@ -150,12 +176,14 @@ internal static class F12MinimalRoleGrant
         }
         catch (Exception failure) when (attempt.HasSubmittedMutation)
         {
+            AttachFailureContext(failure, attempt);
             try
             {
                 Rollback(service, attempt, businessUnit.Id, CancellationToken.None);
             }
             catch (Exception rollbackFailure)
             {
+                AttachFailureContext(rollbackFailure, attempt);
                 throw new AggregateException("F12 minimal-role grant failed and cleanup requires reconciliation.",
                     failure, rollbackFailure);
             }
@@ -504,14 +532,18 @@ internal static class F12MinimalRoleGrant
     }
 
     /// <summary>僅對尚未存在的角色關聯送出 Associate，並立即讀回確認本主體具備該關聯。</summary>
-    private static bool EnsureRoleAssignment(IOrganizationService service, Guid userId, Guid roleId, CancellationToken ct)
+    private static bool EnsureRoleAssignment(IOrganizationService service, Guid userId, Guid roleId,
+        string stage, Attempt attempt, CancellationToken ct)
     {
+        attempt.Mark(stage + "-preflight", "RetrieveMultiple");
         var existing = ReadUserRoleIds(service, userId, ct);
         if (existing.Contains(roleId))
             return false;
         ct.ThrowIfCancellationRequested();
+        attempt.Mark(stage, "AssociateRequest");
         service.Associate("systemuser", userId, new Relationship(RoleAssignmentRelationship),
             new EntityReferenceCollection { new("role", roleId) });
+        attempt.Mark(stage + "-readback", "RetrieveMultiple");
         if (!ReadUserRoleIds(service, userId, ct).Contains(roleId))
             throw Invalid();
         return true;
@@ -520,24 +552,47 @@ internal static class F12MinimalRoleGrant
     /// <summary>以未取消的清理 token 反向撤銷本次關聯、權限及新角色，最後讀回零殘留。</summary>
     private static void Rollback(IOrganizationService service, Attempt attempt, Guid businessUnitId, CancellationToken ct)
     {
+        attempt.Mark("rollback-read-operator-assignment", "RetrieveMultiple");
         if (attempt.OperatorAssignmentSubmitted && ReadUserRoleIds(service, attempt.OperatorId, ct).Contains(attempt.RoleId))
+        {
+            attempt.Mark("rollback-disassociate-operator", "DisassociateRequest");
             service.Disassociate("systemuser", attempt.OperatorId, new Relationship(RoleAssignmentRelationship),
                 new EntityReferenceCollection { new("role", attempt.RoleId) });
+        }
+        attempt.Mark("rollback-read-executor-assignment", "RetrieveMultiple");
         if (attempt.ExecutorAssignmentSubmitted && ReadUserRoleIds(service, attempt.ExecutorId, ct).Contains(attempt.RoleId))
+        {
+            attempt.Mark("rollback-disassociate-executor", "DisassociateRequest");
             service.Disassociate("systemuser", attempt.ExecutorId, new Relationship(RoleAssignmentRelationship),
                 new EntityReferenceCollection { new("role", attempt.RoleId) });
+        }
+        attempt.Mark("rollback-read-created-role", "RetrieveMultiple");
         var exists = ReadRoleById(service, attempt.RoleId, businessUnitId, ct) is not null;
         if (exists && attempt.PrivilegeAddSubmitted && ReadRolePrivileges(service, attempt.RoleId, ct)
                 .Any(item => item.PrivilegeId == attempt.PrivilegeId))
+        {
+            attempt.Mark("rollback-remove-f12-privilege", nameof(RemovePrivilegeRoleRequest));
             service.Execute(new RemovePrivilegeRoleRequest { RoleId = attempt.RoleId, PrivilegeId = attempt.PrivilegeId });
+        }
         if (exists && attempt.RoleCreateSubmitted)
+        {
+            attempt.Mark("rollback-delete-created-role", "DeleteRequest");
             service.Delete("role", attempt.RoleId);
+        }
 
+        attempt.Mark("rollback-zero-residual-readback", "RetrieveMultiple");
         if (ReadRoleById(service, attempt.RoleId, businessUnitId, ct) is not null ||
             ReadUserRoleIds(service, attempt.ExecutorId, ct).Contains(attempt.RoleId) ||
             ReadUserRoleIds(service, attempt.OperatorId, ct).Contains(attempt.RoleId) ||
             ReadUserRoleIds(service, attempt.DeniedId, ct).Contains(attempt.RoleId))
             throw Invalid();
+    }
+
+    /// <summary>將固定作業階段與 request 類型附於原例外，供受限回執定位故障，不含主體或秘密資料。</summary>
+    private static void AttachFailureContext(Exception failure, Attempt attempt)
+    {
+        failure.Data[FailureOperationDataKey] = attempt.Operation;
+        failure.Data[FailureRequestTypeDataKey] = attempt.RequestType;
     }
 
     /// <summary>以本次預先產生的 RoleId 精確確認回收目標，避免同名併發角色阻止清理己方資源。</summary>
@@ -587,6 +642,8 @@ internal static class F12MinimalRoleGrant
         internal Guid ExecutorId { get; } = executorId;
         internal Guid OperatorId { get; } = operatorId;
         internal Guid DeniedId { get; } = deniedId;
+        internal string Operation { get; private set; } = "preflight";
+        internal string RequestType { get; private set; } = "RetrieveMultiple";
         internal bool RoleCreateSubmitted { get; set; }
         internal bool PrivilegeAddSubmitted { get; set; }
         internal bool ExecutorAssignmentSubmitted { get; set; }
@@ -595,5 +652,12 @@ internal static class F12MinimalRoleGrant
         internal bool OperatorAssignmentCreated { get; set; }
         internal bool HasSubmittedMutation => RoleCreateSubmitted || PrivilegeAddSubmitted ||
             ExecutorAssignmentSubmitted || OperatorAssignmentSubmitted;
+
+        /// <summary>更新單次作業的固定階段與 SDK request 名稱，不保留 request payload。</summary>
+        internal void Mark(string operation, string requestType)
+        {
+            Operation = operation;
+            RequestType = requestType;
+        }
     }
 }
