@@ -382,6 +382,35 @@ public sealed class SchemaAddOnlyScopeTests
         Assert.Equal(13, definition.Entities.Sum(entity => entity.Fields.Count));
         Assert.Single(definition.Entities.Single(entity => entity.LogicalName == "new_venuebooking").Keys);
     }
+
+    /// <summary>保護 F12 專用執行權限標記表只限 goodshepherd20 的單一組織擁有新表，且不夾帶業務鍵或其他欄位。</summary>
+    [Fact]
+    public void CrA023F12PrivilegeSchema_LoadsExactMinimalAddOnlyShape()
+    {
+        var path = Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema", "cr-a-023-f12-execute-privilege.schema.json");
+        var definition = SchemaFiles.LoadChangeOrder(path);
+
+        Assert.Equal("CR-A-023", definition.ChangeOrderId);
+        Assert.Equal("G1-5", definition.WorkPackage);
+        Assert.Equal("goodshepherd20", definition.Organization);
+        Assert.Equal(Guid.Parse("ec4d281b-bbe7-f111-8cce-00155d007916"), definition.OrganizationId);
+
+        var entity = Assert.Single(definition.Entities);
+        Assert.Equal("new_f12execute", entity.LogicalName);
+        Assert.True(entity.IsNew);
+        Assert.Equal("OrganizationOwned", entity.OwnershipType);
+        Assert.True(entity.Audit);
+        Assert.True(entity.OptimisticConcurrency);
+        Assert.Equal("new_name", entity.PrimaryName);
+        Assert.Empty(entity.Keys);
+
+        var primaryName = Assert.Single(entity.Fields);
+        Assert.Equal("new_name", primaryName.LogicalName);
+        Assert.Equal("string", primaryName.Type);
+        Assert.Equal(100, primaryName.MaxLength);
+        Assert.True(primaryName.Required);
+    }
+
     /// <summary>apply fault 回執保存 request 類型及非秘密 detail，並遮罩敏感 assignment 與 bearer 值。</summary>
     [Fact]
     public void ApplyFailureEvidence_PreservesRequestAndRedactsSecrets()

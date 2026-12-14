@@ -64,3 +64,10 @@ G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-e
 ## 2026-12-15 00:37 Asia/Taipei (UTC+08:00)
 
 外部雙模型審查因供應商額度不足未完成，以下僅為本機驗證，不得標記成雙模型通過。`F12WindowsClockTests` 經共用安全入口 Release 10／10 通過，TRX 完整路徑 `artifacts/test-results/lane-c-f12-clock-20261215/tests_net48_20261215003750.trx`，SHA-256 `EF9A8FBE3ED38759E64F868E8E434AA0C3D8B5774CACCD2F95DA772BB40FDD42`。只證明合成時鐘契約。正式 runtime authority、Published 權限標記與首次註冊六項證據仍未完成。
+
+
+## 2026-12-15 本機審查
+
+CR-A-023 schema 精確性由獨立測試斷言組織 ID、來源編號、唯一新實體、OrganizationOwned、Audit、Concurrency、主名稱與唯一欄位型別／長度，並確認無鍵。SchemaDefinitionTests 21／21、SchemaAddOnlyScopeTests 20 通過／1 略過、SchemaChangeOrderBatchCliTests 19／19。文件說明守門 3,431／3,431，git diff --check 通過。
+
+部署路由單張變更單環境鎖改用已統一的 lanes/gs2 目錄，仍由 BorrowChangeOrderEnvironmentLock 驗證工作包／目的／時間，並保留 OrganizationWriteLock。尚未進入寫入窗口，未 apply。外部雙模型審查因供應商額度不足未完成，不能標記為通過。

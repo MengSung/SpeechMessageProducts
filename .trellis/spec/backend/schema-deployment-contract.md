@@ -67,6 +67,15 @@ hash是漂移／完整性檢查，不是授權或數位簽章。apply重新讀se
 JSON/Markdown輸出共用單一writer：操作專屬temp CreateNew→flush/close→禁止覆寫File.Move，UTF-8無BOM/CRLF，最多100MiB。
 路徑必須限制repo schema／該組織artifacts，逐層拒link/junction，不只比較字串前綴。
 
+## 好牧人變更單寫入窗口與環境鎖位置（2026-12-15）
+
+好牧人 change-order-add-only 與 change-order-batch 共用機器協作鎖目錄
+`%ProgramData%/SpeechMessage/lanes/gs2`，固定檔名 `test-env-d365.lock`。
+單張變更單鎖須逐項驗證線別、schema 工作包、臺北時間、固定用途及有效期限；
+合批另驗 scope。兩者都保留獨立的組織寫鎖與單一 SDK lease，不能把通知窗口當成
+schema 白名單、Published 重驗或組織互斥鎖的替代品。通知窗口只負責讓 A/B 知道
+寫入期間應暫停同組織 writer。
+
 ## 結果與例外矩陣
 
 | 條件 | 結果 |
