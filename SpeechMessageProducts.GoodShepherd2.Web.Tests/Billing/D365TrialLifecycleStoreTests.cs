@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 對帳重播場景另提供 CR-A-021 完整選項及兩個選填稽核欄，原五值仍供既有資料層驗證。
  * CR-A-015 八把鍵依 goodshepherd20 SDK 逐一讀回的原始欄序比對，不排序收到的鍵，也不忽略租戶欄。
  * 依 CR-A-015 清冊模擬換版操作鍵、排程雙鍵與異常租戶鍵，缺鍵、查閱稽核停用或狀態截短須在資料存取前拒絕。
  * 目的與定位：驗證 G4-2 D365 試用生命週期候選在 CR-A-015 結構尚未發布或形狀不符時拒絕所有權威資料列操作。
@@ -528,10 +529,26 @@ public sealed partial class D365TrialLifecycleStoreTests
                         ? new IntegerAttributeMetadata { LogicalName = "new_generation" }
                         : SupportString("new_generation", 19));
                     supportAttributes.Add(SupportString("new_jobkey", faulty("support-jobkey-length") ? 99 : 100));
-                    supportAttributes.Add(faulty("support-jobkind-type")
-                        ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
-                        : SupportChoice("new_jobkind", faulty("support-choice-values")
-                            ? [100000000, 100000001, 100000004] : [100000000, 100000001, 100000002, 100000003, 100000004]));
+                    if (faulty("reconcile-ready"))
+                    {
+                        supportAttributes.Add(SupportChoice("new_jobkind", Enumerable.Range(100000000, 10).ToArray()));
+                        supportAttributes.Add(SupportRequired(new StringAttributeMetadata
+                        {
+                            LogicalName = "new_fence", MaxLength = 19, IsAuditEnabled = new BooleanManagedProperty(true)
+                        }, optional: true));
+                        supportAttributes.Add(SupportRequired(new DateTimeAttributeMetadata
+                        {
+                            LogicalName = "new_leaseexpireson", DateTimeBehavior = DateTimeBehavior.UserLocal,
+                            Format = DateTimeFormat.DateAndTime, IsAuditEnabled = new BooleanManagedProperty(true)
+                        }, optional: true));
+                    }
+                    else
+                    {
+                        supportAttributes.Add(faulty("support-jobkind-type")
+                            ? new StringAttributeMetadata { LogicalName = "new_jobkind" }
+                            : SupportChoice("new_jobkind", faulty("support-choice-values")
+                                ? [100000000, 100000001, 100000004] : [100000000, 100000001, 100000002, 100000003, 100000004]));
+                    }
                     supportAttributes.Add(faulty("support-dueon-type")
                         ? new StringAttributeMetadata { LogicalName = "new_dueon" }
                         : SupportDateTime("new_dueon", faulty("support-dueon-behavior")

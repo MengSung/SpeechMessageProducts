@@ -1,6 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：G4-2 原試用待查占用的正式讀取邊界。測試以合成 SDK 回覆代表已發布與尚未發布的原商戶欄。
+ * 另驗原單對帳占用與排程須同交易建立，舊版本或異命令不可再度送出。
  * 主要流程：在單次測試內建立教會、原名額、付款意圖及占用，注入錯誤世代、跨教會、重複、競爭與缺欄，
  * 確認只有原試用正確時可交付待查快照。已終結的占用不查付款資料，舊租約不會取得重新送出權。
  * 使用邊界與維護：只模擬 SDK，使用正式資料端與嚴格租約核對，無銀行或 D365 連線，不保留測試外狀態。
@@ -36,7 +37,33 @@ public sealed partial class D365TrialLifecycleStoreTests
     [InlineData("changed")]
     public async Task PendingTrial_OnlyReturnsOriginalBoundIntent(string variant)
     {
-        var scenario = new Scenario(string.Empty);
+        var (scenario, claim, profile, channel, order, end) = PendingFixture(variant);
+        var op = Guid.Parse(claim.GetAttributeValue<string>("new_operationid"));
+        var id = Scope.TenantId;
+        Task<TrialMaintenanceClaim?> Read() => scenario.Store.ReadPendingClaimAsync(Scope, id, default);
+        if (variant is "none" or "closed") Assert.Null(await Read());
+        else if (variant is "capture" or "cancel")
+        {
+            var result = Assert.IsType<TrialMaintenanceClaim>(await Read());
+            Assert.Equal(variant == "cancel" ? TrialMaintenanceAction.Cancel : TrialMaintenanceAction.Capture, result.Action);
+            Assert.Equal(op, result.OperationId);
+            Assert.Equal(7, result.Generation);
+            Assert.Equal(1, result.Fence);
+            Assert.Equal(profile, result.Trial.PaymentProfileId);
+            Assert.Equal(channel, result.Trial.ChannelId);
+            Assert.Equal(order.ToString("N"), result.Trial.OriginalOrderNumber);
+            Assert.Equal(end.AddMinutes(1), result.LeaseExpiresAtUtc.UtcDateTime);
+        }
+        else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Read);
+        Assert.Equal(1, scenario.LeaseDisposals);
+        Assert.Equal(0, scenario.BusinessRowWrites);
+    }
+
+    /// <summary>合成原名額、原意圖與單一占用的嚴格 SDK 場景，每案自行持有，不分享可變業務物件。</summary>
+    private static (Scenario Scenario, Entity Claim, Guid Profile, Guid Channel, Guid Order, DateTime End)
+        PendingFixture(string variant)
+    {
+        var scenario = new Scenario(string.Empty, "reconcile-ready");
         var org = scenario.Sdk;
         var id = Scope.TenantId;
         var slotId = Guid.NewGuid();
@@ -114,21 +141,44 @@ public sealed partial class D365TrialLifecycleStoreTests
                 _ => new EntityCollection([claim])
             };
         });
-        Task<TrialMaintenanceClaim?> Read() => scenario.Store.ReadPendingClaimAsync(Scope, id, default);
-        if (variant is "none" or "closed") Assert.Null(await Read());
-        else if (variant is "capture" or "cancel")
+        return (scenario, claim, profile, channel, order, end);
+    }
+
+    /// <summary>驗同命令只交原占用且不給送出權，反向命令不能轉為查詢。確認空租約、缺排程與錯世代均拒絕。</summary>
+    [Theory]
+    [InlineData("replay")]
+    [InlineData("cancel")]
+    [InlineData("missing-job")]
+    [InlineData("wrong-operation")]
+    [InlineData("wrong-fence")]
+    [InlineData("no-lease")]
+    [InlineData("completed-job")]
+    public async Task CaptureReplay_RequiresOriginalReconciliationJob(string variant)
+    {
+        var (scenario, claim, _, _, _, end) = PendingFixture(variant);
+        var op = claim.GetAttributeValue<string>("new_operationid");
+        var job = new Entity("new_gs2trialjob", Guid.NewGuid())
         {
-            var result = Assert.IsType<TrialMaintenanceClaim>(await Read());
-            Assert.Equal(variant == "cancel" ? TrialMaintenanceAction.Cancel : TrialMaintenanceAction.Capture, result.Action);
-            Assert.Equal(op, result.OperationId);
-            Assert.Equal(7, result.Generation);
-            Assert.Equal(1, result.Fence);
-            Assert.Equal(profile, result.Trial.PaymentProfileId);
-            Assert.Equal(channel, result.Trial.ChannelId);
-            Assert.Equal(order.ToString("N"), result.Trial.OriginalOrderNumber);
-            Assert.Equal(end.AddMinutes(1), result.LeaseExpiresAtUtc.UtcDateTime);
+            RowVersion = "105", ["new_trialid"] = claim["new_trialid"], ["new_tenantid"] = claim["new_tenantid"],
+            ["new_generation"] = claim["new_generation"], ["new_operationid"] = variant == "wrong-operation" ? Guid.NewGuid().ToString("D") : op,
+            ["new_jobkey"] = "trial-payment-reconcile-" + op, ["new_jobkind"] = new OptionSetValue(100000006),
+            ["new_fence"] = variant == "wrong-fence" ? "0000000000000000002" : claim["new_fence"],
+            ["new_dueon"] = end.AddMinutes(1), ["statecode"] = new OptionSetValue(0),
+            ["new_jobstatus"] = new OptionSetValue(variant switch { "completed-job" => 100000002, "no-lease" => 100000001, _ => 100000000 })
+        };
+        scenario.Sdk.Setup(o => o.RetrieveMultiple(It.Is<QueryExpression>(q => q.EntityName == "new_gs2trialjob" &&
+            q.TopCount == 2 && q.Criteria.Conditions.Any(c => c.AttributeName == "new_tenantid" && Scope.TenantId.Equals(c.Values.Single())))))
+            .Returns(variant == "missing-job" ? new EntityCollection() : new EntityCollection([job]));
+        Task<TrialClaimResult> Replay() => scenario.Store.ClaimAsync(Scope, TrialMaintenanceAction.Capture, null, end.AddDays(1), default);
+        if (variant == "replay")
+        {
+            var result = await Replay();
+            Assert.False(result.MaySubmit);
+            Assert.Equal(TrialLifecycleOutcome.Processing, result.Outcome);
+            Assert.Equal(claim.Id, result.Claim!.ClaimId);
         }
-        else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Read);
+        else if (variant == "cancel") Assert.Equal(new TrialClaimResult(TrialLifecycleOutcome.Conflict), await Replay());
+        else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Replay);
         Assert.Equal(1, scenario.LeaseDisposals);
         Assert.Equal(0, scenario.BusinessRowWrites);
     }
