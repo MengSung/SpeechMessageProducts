@@ -4,6 +4,8 @@
 
 ## 結論
 
+2026-12-14 19:27 Asia/Taipei (UTC+08:00) 更正。CR-A-016 已送出 SDK 寫入請求，UI 守門在逐項處理後、定向 PublishXml 前失敗。逐請求完成數缺日誌，前後差異確認新增 12 欄，獨立 Published 24／24。保留原件，禁止重送本批。
+
 CR-A-016 的 12 個 `new_leaveoutbox` 欄位已在 goodshepherd20 Published metadata 讀回，部署工具獨立 verify 為 24／24，`missing=0`、`pending=0`。Fresh before 與 after 比對顯示目標實體僅增加這 12 欄，沒有移除欄位。依「讀回成功才算已套用」規則，D365變更單.md 登記為「已套用 B2B864E49EA9CA2456C61FD160C56228A35342F2A41F2F6117B7D3D4FAE76A28」。
 
 apply 命令曾因 UI metadata publication guard 拋出 InvalidDataException。此紀錄保留該錯誤，不把 apply 命令本身記成成功，也沒有再次送出 apply。欄位讀回已完整，該 schema 項目不重做。例外發生在部署工具比較 UI metadata 時，位於定向 `PublishXmlRequest` 之前；現有日誌未保存造成差異的路徑，也未保存 SDK request failure。未能用現存證據唯一判明 UI metadata 哪一項造成守門失敗，原因列為尚未確認。
@@ -49,6 +51,6 @@ apply 命令曾因 UI metadata publication guard 拋出 InvalidDataException。�
 
 ## 邊界與後續
 
-CR-A-016 的本次 12 欄結構已讀回。這不驗收 G3-4 writer、F9／F4／F5 同交易、月份與額度 fence 或 366 日整體 LiveGS2。線 A／B 收到讀回通知後可恢復 goodshepherd20 寫入測試。UI publication guard 的 mismatch path 尚未確認，保留為工具故障調查項，不以再次 apply 探查。
+CR-A-016 的本次 12 欄結構已讀回。這不驗收 G3-4 writer、F9／F4／F5 同交易、月份與額度 fence 或 366 日整體 LiveGS2。線 A／B 可依讀回結果續做程式。線 C 暫停寫入與 G3-0 LiveGS2。UI publication guard 的 mismatch path 尚未確認，保留為工具故障調查項，不以再次 apply 探查。
 
 外部雙模型審查因供應商額度不足未完成，未標示為通過。

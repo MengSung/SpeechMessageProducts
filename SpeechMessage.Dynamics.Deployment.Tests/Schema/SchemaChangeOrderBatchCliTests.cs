@@ -4,8 +4,7 @@
  * 目的與定位：驗證 DeploymentCli 限定 goodshepherd20 的多變更單路由，包括離線規劃／重播、唯讀規劃與中斷後重驗接線及套用前守門。
  * 主要流程：讀取版本庫內一至兩張只新增清冊，沿用合批器測試的合成結構，在隔離目錄中產生原快照及發布快照，
  * 經命令列建立計畫再以原計畫重播，逐筆檢查 JSON 與 Markdown 的來源編號和狀態。
- * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織及重簽計畫、快照漂移、錯工作包環境鎖，
- * 並注入明示通知協調旗標，確認其不能讓離線計畫寫入，也不能用在其他命令。
+ * 故障注入與驗證：模擬缺件、待建索引、越界路徑、錯組織及重簽計畫、快照漂移或錯工作包環境鎖。
  * 以退出碼、原件內容、檔案獨占重開及 connector 嘗試次數區分離線結果、合批鎖租期與連線前拒絕；用純路徑測試核對移至協作目錄的標記與原組織鎖分離。
  * 合成證據只驗證命令行為與本機鎖契約，不提供現場發布或執行授權證明。
  * 隔離與生命週期：每案擁有拒絕連線的替身、同步輸出與唯一暫存根。檔案由 SchemaFiles 關閉；
@@ -87,7 +86,6 @@ public sealed class SchemaChangeOrderBatchCliTests
     /// <summary>
     /// 候選排除後若只剩一張，仍走同一只新增計畫和逐項來源讀回。封存快照未含該單新增項，
     /// 故 verify 必須逐項回 Missing、回傳非零且不開 SDK；同一原件也不得用於線上 apply。
-    /// 明示通知協調旗標也不能讓離線計畫取得寫入能力，並且只能出現在 goodshepherd20 合批 apply。
     /// </summary>
     [Fact]
     public void SingleRemainingChangeOrder_PreservesReadbackAndApplyGuards()
@@ -112,9 +110,10 @@ public sealed class SchemaChangeOrderBatchCliTests
             Assert.Equal(definition.ChangeOrderId, Assert.Single(plan.ChangeOrderSources!).ChangeOrderId);
             Assert.NotEmpty(plan.Operations);
             Assert.All(plan.Operations, op => Assert.Equal(definition.ChangeOrderId, op.ChangeOrderId));
-            Assert.Equal(2, Run(["apply", .. batch, "--plan", path, "--plan-sha256", plan.Sha256]));
+            // 已撤除的協調參數須在解析階段拒絕，即使附上計畫與雜湊也不能略過環境鎖。
             Assert.Equal(2, Run(["apply", .. batch, "--plan", path, "--plan-sha256", plan.Sha256, "--coordination-notified"]));
             Assert.Equal(2, Run(["plan", .. batch, "--before", baseline, "--coordination-notified"]));
+            Assert.Equal(2, Run(["apply", .. batch, "--plan", path, "--plan-sha256", plan.Sha256]));
             Assert.Equal(2, Run(["verify", .. batch, "--plan", path, "--plan-sha256", plan.Sha256]));
             Assert.Equal(1, Run(["verify", .. batch, "--plan", path, "--before", baseline, "--published", baseline]));
             var receipt = Assert.Single(Directory.GetFiles(target, "schema-change-order-batch-readback.json", SearchOption.AllDirectories));

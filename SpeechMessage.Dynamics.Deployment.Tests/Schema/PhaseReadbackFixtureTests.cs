@@ -2,7 +2,7 @@
 檔案整體說明
 
 目的與定位：離線驗證 G3／G4／G5 的交易驗收夾具，確認清冊每把鍵都有唯一、可辨識的故障注入點。
-主要流程：各固定清冊逐鍵、逐表建立合成資料，核對所有 Lookup 同案前置、目標鍵相等與非目標鍵不同，
+主要流程：反射檢查所有資料測項的寫入分類，避免唯讀篩選誤選交易。各固定清冊逐鍵、逐表建立合成資料，核對所有 Lookup 同案前置、目標鍵相等與非目標鍵不同，
 以及交易內的精確反序清理。缺範圍案例另核對每把完整鍵皆能區分正向與故障列。另驗雙教會的兩個原主鍵讀回、故障索引及場地雙交易的同時段鍵。
 使用邊界與維護：只讀版本庫清冊，無 SDK 連線、D365 寫入、鎖與外部服務。一次測試持有自己的純值圖及
 SDK 請求模型，返回後即可釋放，不持久化主鍵。這些斷言不是服務端拒絕或實機資源讀回。
@@ -25,6 +25,28 @@ namespace SpeechMessage.Dynamics.Deployment.Tests.Schema;
 /// <summary>確認離線產物覆蓋原清冊，且每個實機故障注入都不會被其他鍵或不相關的查閱拒絕混淆。</summary>
 public sealed class PhaseReadbackFixtureTests
 {
+    /// <summary>
+    /// 逐一核對包含清理的交易測項。類別層級若另貼唯讀標籤，VSTest 也能選中它，
+    /// 因此同時檢查兩層的有效分類，且不建立實機測試物件或呼叫 SDK。
+    /// </summary>
+    [Fact]
+    public void PhaseTransactionsRequireExclusiveWriteClassification()
+    {
+        var suite = typeof(PhaseDataReadbackTests);
+        var tests = suite.GetMethods().Where(method => method.IsDefined(typeof(FactAttribute), true)).ToArray();
+        Assert.NotEmpty(tests);
+        foreach (var test in tests)
+        {
+            var traits = suite.CustomAttributes.Concat(test.CustomAttributes)
+                .Where(attribute => attribute.AttributeType == typeof(TraitAttribute));
+            var kinds = traits.Where(attribute => Equals(attribute.ConstructorArguments[0].Value, "Kind"))
+                .Select(attribute => attribute.ConstructorArguments[1].Value);
+            Assert.Equal("D365WriteReadback", Assert.Single(kinds));
+            Assert.Contains(traits, attribute => Equals(attribute.ConstructorArguments[0].Value, "Category")
+                && Equals(attribute.ConstructorArguments[1].Value, "LiveGS2"));
+        }
+    }
+
     /// <summary>每個階段逐鍵驗正向對照及目標鍵衝突，其餘鍵皆須與故障列不同，清理完全反序。</summary>
     [Theory]
     [InlineData("G3-0", 22, 20)]
