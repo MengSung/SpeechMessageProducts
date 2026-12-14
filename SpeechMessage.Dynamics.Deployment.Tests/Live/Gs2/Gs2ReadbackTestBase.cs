@@ -75,7 +75,7 @@ internal sealed partial class Gs2ReadbackTestBase
             using var deadline = new CancellationTokenSource(CaseTimeout);
             var common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
             stage = "cooperative environment lock";
-            using var laneLock = OpenLaneLock(Path.Combine(common, "locks"), workPackage);
+            using var laneLock = OpenLaneLock(Path.Combine(common, "lanes", "gs2"), workPackage);
             stage = "catalog and organization lock";
             var repository = DeploymentCli.FindRepositoryRoot();
             var catalog = OrganizationCatalog.Load(repository);
@@ -127,7 +127,7 @@ internal sealed partial class Gs2ReadbackTestBase
 
     /// <summary>固定可由此基底使用的測試工作包；環境變數只能選取既有範圍，不能增加新組織。</summary>
     private static bool IsSupportedWorkPackage(string value) =>
-        value is "G1-0b" or "G1-7" or "G1-8" or "G2-0" or "G2-2" or "G3-0" or "G4-0" or "G5-0";
+        value is "G1-0b" or "G1-7" or "G1-8" or "G2-0" or "G2-2" or "G2-3" or "G3-0" or "G3-1" or "G4-0" or "G5-0";
 
     /// <summary>核對已發布實體及 metadata ID；請求只涵蓋本案的一個固定邏輯名稱。</summary>
     internal EntityMetadata ReadMetadata(string logicalName)
