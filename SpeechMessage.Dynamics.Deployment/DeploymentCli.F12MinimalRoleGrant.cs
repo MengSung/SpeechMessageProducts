@@ -36,6 +36,7 @@ internal static partial class DeploymentCli
     private const string F12WriteWindowAcknowledgement = "GS2-C-F12-ROLE-GRANT";
     private const string F12CleanupWindowAcknowledgement = "GS2-C-F12-ROLE-ROLLBACK";
     private const int F12AccessDeniedFaultCode = unchecked((int)0x80040220);
+    private const int F12PrincipalHasNoRoleFaultCode = -2147209463;
     private static readonly Guid F12MinimalRoleGrantOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
 
     /// <summary>驗證固定目標、窗口標記與受限回執路徑後才建立角色及指派。</summary>
@@ -300,6 +301,14 @@ internal static partial class DeploymentCli
         exception.Data[key] is string value ? BoundFaultText(value, 128) : null;
 
     /// <summary>以固定主體 CallerId 執行單次唯讀權限探測，任何返回路徑都將 client 身分重設為空。</summary>
+    /// <summary>以指定單一測試主體執行唯讀探測，只把明確存取拒絕或 D365 無角色缺 privilege fault 判為拒絕。</summary>
+    /// <remarks>CallerId 僅在這次同步探測期間有效；無論成功、拒絕或其他例外，都在 finally 還原為空值。</remarks>
+    /// <param name="callerId">本輪已核對的測試 systemuserid。</param>
+    /// <param name="getCallerId">讀取專屬 SDK client 目前 CallerId 的委派。</param>
+    /// <param name="setCallerId">設定或清除專屬 SDK client CallerId 的委派。</param>
+    /// <param name="probe">在 CallerId 範圍內執行一次固定唯讀查詢的委派。</param>
+    /// <returns>查詢成功回傳 true；已辨識的拒絕 fault 回傳 false。</returns>
+    /// <exception cref="FaultException{OrganizationServiceFault}">遇到非預期或未核准分類的平台 fault 時原樣傳出。</exception>
     internal static bool ProbeF12ReadAsCaller(Guid callerId, Func<Guid> getCallerId,
         Action<Guid> setCallerId, Func<bool> probe)
     {
@@ -315,7 +324,8 @@ internal static partial class DeploymentCli
             setCallerId(callerId);
             return probe();
         }
-        catch (FaultException<OrganizationServiceFault> fault) when (fault.Detail?.ErrorCode == F12AccessDeniedFaultCode)
+        catch (FaultException<OrganizationServiceFault> fault) when (
+            fault.Detail?.ErrorCode is F12AccessDeniedFaultCode or F12PrincipalHasNoRoleFaultCode)
         {
             return false;
         }

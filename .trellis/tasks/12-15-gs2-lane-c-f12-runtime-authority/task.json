@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "已確認 goodshepherd20 新角色 Published 讀回含四項 SharePoint 預設權限及目標 F12 Read，且各為 Global。新增逐項移除非 F12 權限的離線候選，未指派前讀回唯一 F12 Read，並以平台拒絕移除故障測試驗證回滾；共用安全入口 Release 定向 21／21 通過，TRX artifacts/test-results/f12-sharepoint-default-privileges-final-20261215/tests_net10.0_20261215063629.trx。06:26 grant 已回滾並獨立確認三主體零角色／零有效 F12 權限。下一步依序處理 G4-4 scope handoff 與 G3-0，之後才安排 F12 實機驗證。父 Action 仍未註冊或啟用。外部雙模型審查因供應商額度不足未完成。",
+  "notes": "F12 最小角色離線收斂提交 726018f31 已推送。現場第一次 CallerId 拒絕讀回收到 D365 no-role privilege fault -2147209463，按 fail closed 回滾並獨立確認零殘留；新增精確 fault 分類後安全入口定向 Release 22／22。第二次窗口 grant status=verified，僅 executor/operator 擁有單一 F12 Global Read，denied 無角色，CallerId allow/deny 通過；獨立 inventory 有效權限 1/1/0，見工作報告與受限回執。父 Action 尚未註冊或啟用，runtime evidence provider、register/apply CLI、六項首註冊證據未完成。下一步離線完成 F12 provider／受控入口並測試，再續實機首註冊。G4-4 維持待設定 owner 核定 Platform Account/DataBindingId。外部雙模型審查因供應商額度不足未完成。",
   "meta": {}
 }

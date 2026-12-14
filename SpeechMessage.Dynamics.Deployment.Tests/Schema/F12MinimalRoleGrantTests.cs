@@ -4,7 +4,7 @@
  * 目的與定位：保護 F12 最小自訂角色授權流程，不讓測試主體取得廣泛角色或拒絕者取得 F12 權限。
  * 主要流程：合成 goodshepherd20 SDK 服務提供固定 privilege、根業務單位與三個不同啟用使用者，
  * 驗證建立的角色只含一項 Global Read，僅執行者與操作者被指派；注入關聯回覆遺失、取消、同名角色
- * 競爭及 CallerId 允許／拒絕／未知 fault，斷言僅回收本次角色及關聯並清空 impersonation 狀態。
+ * 競爭及 CallerId 允許／通用拒絕／D365 無角色缺 privilege 拒絕／未知 fault，斷言僅回收本次角色及關聯並清空 impersonation 狀態。
  * 隔離與資源生命週期：每測例獨占可變狀態與服務，沒有實機連線、共用快取或外部持久資料；所有寫入均
  * 由替身記錄並在測例結束釋放。錯組織、非根 BU 主體、既有角色或權限深度漂移都需拒絕；新角色平台預設權限會被故障替身注入並逐項移除，只保留 F12 Read。
  * 故障注入與決定性斷言：注入第二個角色關聯已提交後拋出 FaultException，確認補償移除兩個主體關聯、
@@ -279,6 +279,30 @@ public sealed class F12MinimalRoleGrantTests
                 observedCallerId = currentCallerId;
                 throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
                     new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220) }, "Access denied");
+            });
+
+        Assert.False(allowed);
+        Assert.Equal(Denied, observedCallerId);
+        Assert.Equal(Guid.Empty, currentCallerId);
+    }
+
+    /// <summary>拒絕主體沒有任何角色時，將 D365 明確的缺 privilege fault 視為拒絕並重設 CallerId。</summary>
+    [Fact]
+    public void ProbeAsCaller_RecognizesD365NoRolePrivilegeFaultAndAlwaysResetsCallerId()
+    {
+        var currentCallerId = Guid.Empty;
+        var observedCallerId = Guid.Empty;
+
+        var allowed = DeploymentCli.ProbeF12ReadAsCaller(Denied, () => currentCallerId,
+            value => currentCallerId = value, () =>
+            {
+                observedCallerId = currentCallerId;
+                throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault
+                    {
+                        ErrorCode = -2147209463,
+                        Message = "The user has not been assigned any roles and needs the F12 Read privilege."
+                    }, "Missing role privilege");
             });
 
         Assert.False(allowed);
