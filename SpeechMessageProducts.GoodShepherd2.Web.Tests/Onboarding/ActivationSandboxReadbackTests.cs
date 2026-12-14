@@ -104,7 +104,13 @@ public sealed class ActivationSandboxReadbackTests
             throw new InvalidOperationException("缺少本輪沙箱測試清冊或預期結果。");
 
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-3");
+        using var resourceLock = G1ApplicationLiveLock.OpenD365(scenario switch
+        {
+            "SUCCESS" => "G1-3-Success",
+            "FAILURE" => "G1-3-Failure",
+            "CANCEL" => "G1-3-Cancel",
+            _ => throw new InvalidDataException("Unknown sandbox receipt scope.")
+        });
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
         string proof = Path.Combine(common, "evidence", "gs2", "G1-3", Guid.NewGuid().ToString("N"), "Logs");

@@ -13,9 +13,15 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.TestSupport;
 /// <summary>借用線 A 的實機鎖，驗證鎖用途和工作包再操作測試資源。</summary>
 internal static class G1ApplicationLiveLock
 {
+    /// <summary>只接受案例宣告的完整 WP。共用入口選中子包時，必須使用子包全名核對檔案，不做前綴放行。</summary>
+    internal static string ResolvePackage(string? selected, string package, string? alternate) =>
+        !string.IsNullOrWhiteSpace(selected) && (selected == package || selected == alternate) ? selected :
+            throw new InvalidDataException("The selected LiveGS2 work package is not declared by this test.");
+
     /// <summary>只借用安全入口建立的共用鎖。舊鎖與新鎖不可並存，避免兩個程序分別以為已取得寫入權。</summary>
-    internal static FileStream OpenD365(string workPackage)
+    internal static FileStream OpenD365(string workPackage, string? alternate = null)
     {
+        var selected = ResolvePackage(Environment.GetEnvironmentVariable("GS2_D365_READBACK"), workPackage, alternate);
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         var shared = Path.Combine(root, "lanes", "gs2");
         foreach (var old in new[] { Path.Combine(root, "locks", "test-env-d365.lock"),
@@ -24,7 +30,7 @@ internal static class G1ApplicationLiveLock
             T01WebhookProbe.RequireOrdinaryPath(old);
             if (Path.Exists(old)) throw new InvalidDataException("Conflicting environment lock.");
         }
-        return Borrow(Path.Combine(shared, "test-env-d365.lock"), workPackage, true);
+        return Borrow(Path.Combine(shared, "test-env-d365.lock"), selected, true);
     }
 
     /// <summary>LINE 沿用既有專用鎖，不能以 D365 啟動器識別替代 LINE 授權。</summary>
