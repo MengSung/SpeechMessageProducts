@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-019",
+  "workPackage": "G4-1",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_paymentattempt",
+      "displayName": "扣款嘗試",
+      "pluralName": "扣款嘗試",
+      "isNew": false,
+      "fields": [
+        {
+          "logicalName": "new_retryhistory",
+          "displayName": "原案重試歷程",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 4000,
+          "required": false
+        },
+        {
+          "logicalName": "new_mismatchid",
+          "displayName": "金額或幣別差異識別",
+          "type": "string",
+          "phase": 12,
+          "maxLength": 36,
+          "required": false
+        }
+      ],
+      "keys": []
+    }
+  ]
+}
