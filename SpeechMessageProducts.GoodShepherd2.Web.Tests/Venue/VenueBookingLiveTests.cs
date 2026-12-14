@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
 目的與定位：G3-2 專用 LiveGS2 案例，驗證正式場地資料端在 goodshepherd20 的多格預約與重送。
 主要流程：持線 A 操作鎖，核對 F12 建立回執與有效測試教會，以隨機主鍵建立無聯絡管道的測試申請人及場地，
 重播同一請求並逐筆比對父案、兩格時鎖與一筆待派送意圖，驗證唯一鍵保護與父子關聯。權威派送另驗。
@@ -35,7 +36,7 @@ public sealed class VenueBookingLiveTests(ITestOutputHelper output)
     public async Task VenueBooking_ReplayPreservesBothSlotsAndOneIntent()
     {
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resource = G1ApplicationLiveLock.Open(Path.Combine(root, "locks", "test-env-d365.lock"), "G3-2");
+        using var resource = G1ApplicationLiveLock.OpenD365("G3-2");
         using var file = File.OpenRead(Path.Combine(root, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json"));
         Assert.InRange(file.Length, 1, 16384);
         using var document = JsonDocument.Parse(file);

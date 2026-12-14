@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：G1-2 簽章正確的測試回呼完成後，由 Review_SignedPostbackSimulation_Readback 驗證同案的 F9 決定、
  * 案件核准及 CX-001 以 C-041 建立的唯一帳戶。模擬封包須由受控測試流程在外部送入產品 Webhook。
  * 主要流程：讀取本輪案件、帳戶、營運人員及 UTC 起點，借 D365、LINE 鎖並在短期 SDK 租約內核對測試組織。
@@ -50,7 +51,7 @@ public sealed class ReviewDecisionLiveTests(ITestOutputHelper output)
 
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         string locks = Path.Combine(common, "locks");
-        using var d365Lock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-d365.lock"), "G1-2");
+        using var d365Lock = G1ApplicationLiveLock.OpenD365("G1-2");
         using var lineLock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-line.lock"), "G1-2");
         var web = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.GoodShepherd2.Web", reloadOnChange: false).Build();
         using var webOwner = (IDisposable)web;

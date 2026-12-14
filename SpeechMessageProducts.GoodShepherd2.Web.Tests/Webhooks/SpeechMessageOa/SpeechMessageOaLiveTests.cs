@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：以 LINE 官方測試指令驗收 G1-1 音訊科技測試 OA 的 Webhook。
  * 主要流程：借用線 A 的測試環境鎖，從核定的 User Secrets 讀取 T00 設定。共用探測先查測試站與 LINE 權杖歸屬，再驗固定網址。
  * 使用邊界與維護：T00 必須是使用者交接的測試頻道，拒絕已知教會頻道。僅向固定測試站及 LINE 官方 API 發送請求。
@@ -23,7 +24,7 @@ public sealed class SpeechMessageOaLiveTests(ITestOutputHelper output)
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         string locks = Path.Combine(common, "locks");
-        using var d365Lock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-d365.lock"));
+        using var d365Lock = G1ApplicationLiveLock.OpenD365("G1-1");
         using var lineLock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-line.lock"));
         var handoff = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.ThreeProducts.Handoff", reloadOnChange: false).Build();
         using var configurationOwner = (IDisposable)handoff;

@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：01A G1-0a 具名部署驗收入口。由部署回執先證明當輪版本，本測試核對固定測試站就緒及 LIFF 首頁。
  * 主要流程：借用線 A 本輪 D365 測試鎖，經 HTTPS 先查就緒端點，再查 LIFF 首頁。只允許原站台直接回 200。
  * 使用邊界與維護：固定指向 GoodShepherd2Test 的 HTTPS 對外入口，保留 TLS 憑證驗證，禁止轉址和 Cookie。
@@ -23,8 +24,7 @@ public sealed class DeploymentReadinessLiveTests
     public async Task Deploy_Skeleton_ReadyOk()
     {
         string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        using var deploymentLock = G1ApplicationLiveLock.Open(
-            Path.Combine(common, "SpeechMessage", "locks", "test-env-d365.lock"), "G1-0a");
+        using var deploymentLock = G1ApplicationLiveLock.OpenD365("G1-0a");
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             BaseAddress = new Uri("https://gs2-test.speechmessage.com.tw/"),

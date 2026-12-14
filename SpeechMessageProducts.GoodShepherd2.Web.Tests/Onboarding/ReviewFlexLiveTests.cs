@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：G1-2 的 ReviewFlex_PushedToOperator 唯讀實機入口。以實際產品送出的首張審核卡為來源，
  * 從 goodshepherd20 讀回一筆已接受的 F5 紀錄，供手機 B 收件驗收對照。
  * 主要流程：借用本輪 D365／LINE 鎖，從受限交接取得固定測試 T00、平台、案件、審核版本及驗收起點。
@@ -51,7 +52,7 @@ public sealed class ReviewFlexLiveTests(ITestOutputHelper output)
 
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         string locks = Path.Combine(common, "locks");
-        using var d365Lock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-d365.lock"), "G1-2");
+        using var d365Lock = G1ApplicationLiveLock.OpenD365("G1-2");
         using var lineLock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-line.lock"), "G1-2");
         var handoff = new ConfigurationBuilder().AddUserSecrets("SpeechMessage.ThreeProducts.Handoff", reloadOnChange: false).Build();
         using var handoffOwner = (IDisposable)handoff;
