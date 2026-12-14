@@ -7,7 +7,7 @@
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
  * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
  * 適用範圍與不變條件：內部占用列儲存只以同教會的伺服器主鍵、世代與操作鍵建立及核對原列，不更新帳戶、
- * 發出付款許可或改寫既有狀態。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。其餘流程仍欠同交易 F8、
+ * 發出付款許可或改寫既有狀態。待查原單須有已發布的不可變商戶與世代綁定，只准讀回。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。其餘流程仍欠同交易 F8、
  * account RowVersion CAS、原商戶單及排程復原契約，通過 metadata 後仍須拒絕，不可用低階資料列代替權威判定。
  * 使用邊界與維護：manager 由 Host 擁有，本類只借用並確定釋放一次 lease；任何 SDK 身分或 metadata 故障淘汰該 lease。
  * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。SDK 資料只留在當次委派，無 cache、timer、背景工作或跨租戶狀態。
@@ -65,9 +65,10 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
     public Task<TrialClaimResult> ClaimAsync(LifecycleScope scope, TrialMaintenanceAction action, Guid? actorId,
         DateTimeOffset nowUtc, CancellationToken cancellationToken) => Reject<TrialClaimResult>(scope, cancellationToken);
 
-    /// <summary>缺完整 claim 欄位與原鍵復原契約時拒絕讀取，不能以 null 假裝沒有 pending claim。</summary>
+    /// <summary>依當前試用世代讀回原占用及商戶綁定。過期租約僅供對帳，不能作為重新送出授權。</summary>
     public Task<TrialMaintenanceClaim?> ReadPendingClaimAsync(LifecycleScope scope, Guid trialId,
-        CancellationToken cancellationToken) => Reject<TrialMaintenanceClaim?>(scope, cancellationToken);
+        CancellationToken cancellationToken) => Task.FromResult(WithPublishedContract(scope,
+            sdk => ReadOriginalClaim(sdk, scope, trialId, cancellationToken), cancellationToken));
 
     /// <summary>未知欄位映射與原交易尚未發布前拒絕保存付款結果或後續生命週期意圖。</summary>
     public Task<TrialLifecycleOutcome> RecordAsync(TrialMaintenanceClaim claim, TrialLifecycleOutcome outcome,
