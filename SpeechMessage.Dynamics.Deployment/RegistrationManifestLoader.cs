@@ -8,6 +8,7 @@
  * - 從 repo 的固定清單位置讀取並驗證可解析的 JSON 結構。
  * - 非diagnostics的live分級與完整pass摘要必須有效；活動不能攜帶tokenKey，未驗收不當成功。
  * - 精確平台組件保留 F3 核定的兩個型別及三個同步步驟；G1 guard 型別與步驟另依 phase 9 schema 展開、驗證。
+ * - LoadG3TenantGuards 僅於好牧人測試組織追加固定 phase 11 教會查閱守門，缺表、欄型漂移或重複步驟即拒絕。
  * - LoadTenantGuards 依各組織 G1 phase 9 新實體的必填 account lookup 建立獨立組件清單，
  *   好牧人採包含第二批的完整結構；另外兩個組織沿用原平台定義。
  *   C-035 付款意圖只允許 goodshepherd20 且須有核定的兩種付款方式，Update 映像包含其原值。
@@ -130,6 +131,32 @@ internal static class RegistrationManifestLoader
             AssemblyName = GuardAssemblyName,
             Steps = Array.AsReadOnly(BuildTenantGuardSteps(repositoryRoot)[organization])
         };
+        Validate(manifest);
+        return manifest;
+    }
+
+    /// <summary>
+    /// 從固定版本的產品清單展開 21 張必填教會表，保留原組件的所有 G1 步驟。
+    /// 場地時段鎖的分區欄指向場地，必須排除以免拒絕合法預約。組織向量只啟用好牧人。
+    /// </summary>
+    internal static RegistrationManifest LoadG3TenantGuards(string repositoryRoot, string organization)
+    {
+        if (organization != G1SecondBatch.Organization) throw InvalidManifest();
+        var original = LoadTenantGuards(repositoryRoot, organization);
+        var steps = original.Steps.ToList();
+        var schema = SchemaFiles.LoadG3ProductPhase(repositoryRoot);
+        var enabled = PlatformOrganizations.ToDictionary(name => name, name => name == organization, StringComparer.Ordinal);
+        var tables = schema.Entities.Where(entity => entity.LogicalName != "new_venueslotlock").ToArray();
+        if (tables.Length != 21 || schema.Entities.Count != 22) throw InvalidManifest();
+        foreach (var table in tables.OrderBy(entity => entity.LogicalName, StringComparer.Ordinal))
+        {
+            if (!table.IsNew || !table.Fields.Any(field => field.LogicalName == TenantReferenceAttribute &&
+                    field is { Phase: 11, Required: true, Type: "lookup", Target: "account" }))
+                throw InvalidManifest();
+            steps.Add(GuardStep(table.LogicalName, "Create", enabled));
+            steps.Add(GuardStep(table.LogicalName, "Update", enabled));
+        }
+        var manifest = original with { Steps = steps.AsReadOnly() };
         Validate(manifest);
         return manifest;
     }
