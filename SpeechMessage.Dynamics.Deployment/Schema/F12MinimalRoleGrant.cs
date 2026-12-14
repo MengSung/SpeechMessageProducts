@@ -114,23 +114,8 @@ internal static class F12MinimalRoleGrant
                 throw Invalid();
 
             attempt.Mark("read-created-role-privileges", nameof(RetrieveRolePrivilegesRoleRequest));
-            var rolePrivileges = ReadRolePrivileges(service, roleId, ct);
-            if (!IsExactPrivilege(rolePrivileges, privilege.Id))
-            {
-                ct.ThrowIfCancellationRequested();
-                attempt.Mark("replace-role-privileges", nameof(ReplacePrivilegesRoleRequest));
-                attempt.PrivilegeAddSubmitted = true;
-                service.Execute(new ReplacePrivilegesRoleRequest
-                {
-                    RoleId = roleId,
-                    Privileges = [new RolePrivilege
-                    {
-                        PrivilegeId = privilege.Id,
-                        BusinessUnitId = businessUnit.Id,
-                        Depth = PrivilegeDepth.Global
-                    }]
-                });
-            }
+            _ = ReadRolePrivileges(service, roleId, ct);
+            EnsureExactPrivilegeSet(service, roleId, businessUnit.Id, privilege.Id, attempt, ct);
 
             attempt.ExecutorAssignmentSubmitted = true;
             attempt.ExecutorAssignmentCreated = EnsureRoleAssignment(service, executor.UserId, roleId,
@@ -517,6 +502,63 @@ internal static class F12MinimalRoleGrant
     private static bool IsExactPrivilege(List<RolePrivilege> privileges, Guid expectedId) =>
         privileges.Count == 1 && privileges.Single() is
             { PrivilegeId: var id, Depth: PrivilegeDepth.Global } && id == expectedId;
+
+    /// <summary>把本次新建角色的權限集合收斂為唯一 F12 Global Read，並逐項讀回確認再開始任何使用者指派。</summary>
+    private static void EnsureExactPrivilegeSet(IOrganizationService service, Guid roleId, Guid businessUnitId,
+        Guid privilegeId, Attempt attempt, CancellationToken ct)
+    {
+        attempt.Mark("replace-role-privileges", nameof(ReplacePrivilegesRoleRequest));
+        attempt.PrivilegeAddSubmitted = true;
+        service.Execute(new ReplacePrivilegesRoleRequest
+        {
+            RoleId = roleId,
+            Privileges = [new RolePrivilege
+            {
+                PrivilegeId = privilegeId,
+                BusinessUnitId = businessUnitId,
+                Depth = PrivilegeDepth.Global
+            }]
+        });
+
+        attempt.Mark("readback-after-role-privilege-replace", nameof(RetrieveRolePrivilegesRoleRequest));
+        var currentPrivileges = ReadRolePrivileges(service, roleId, ct);
+        foreach (var current in currentPrivileges.Where(item =>
+                     item.PrivilegeId != privilegeId || item.Depth != PrivilegeDepth.Global))
+        {
+            ct.ThrowIfCancellationRequested();
+            attempt.Mark("remove-non-f12-role-privilege", nameof(RemovePrivilegeRoleRequest));
+            service.Execute(new RemovePrivilegeRoleRequest { RoleId = roleId, PrivilegeId = current.PrivilegeId });
+        }
+
+        if (!currentPrivileges.Any(item => item.PrivilegeId == privilegeId && item.Depth == PrivilegeDepth.Global))
+        {
+            ct.ThrowIfCancellationRequested();
+            attempt.Mark("add-f12-read-privilege", nameof(AddPrivilegesRoleRequest));
+            service.Execute(new AddPrivilegesRoleRequest
+            {
+                RoleId = roleId,
+                Privileges = [new RolePrivilege
+                {
+                    PrivilegeId = privilegeId,
+                    BusinessUnitId = businessUnitId,
+                    Depth = PrivilegeDepth.Global
+                }]
+            });
+        }
+
+        attempt.Mark("verify-replaced-role-privileges", nameof(RetrieveRolePrivilegesRoleRequest));
+        var finalPrivileges = ReadRolePrivileges(service, roleId, ct);
+        if (!IsExactPrivilege(finalPrivileges, privilegeId))
+        {
+            var matchingPrivileges = finalPrivileges.Where(item => item.PrivilegeId == privilegeId).ToArray();
+            var depths = string.Join("-", matchingPrivileges.Select(item => item.Depth.ToString()).Distinct());
+            var failure = Invalid($"final-role-privilege-set-count-{finalPrivileges.Count}-matches-{matchingPrivileges.Length}-depth-{(depths.Length == 0 ? "none" : depths)}");
+            failure.Data[ObservedRolePrivilegesDataKey] = new RolePrivilegeReadback(
+                finalPrivileges.Count,
+                finalPrivileges.Take(16).Select(item => new ObservedPrivilege(item.PrivilegeId, item.Depth.ToString())).ToArray());
+            throw failure;
+        }
+    }
 
     /// <summary>有界讀取單一使用者全部直接角色關聯，拒絕錯主體、重複或截斷資料。</summary>
     private static HashSet<Guid> ReadUserRoleIds(IOrganizationService service, Guid userId, CancellationToken ct)

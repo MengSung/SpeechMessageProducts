@@ -6,13 +6,13 @@
  * 驗證建立的角色只含一項 Global Read，僅執行者與操作者被指派；注入關聯回覆遺失、取消、同名角色
  * 競爭及 CallerId 允許／拒絕／未知 fault，斷言僅回收本次角色及關聯並清空 impersonation 狀態。
  * 隔離與資源生命週期：每測例獨占可變狀態與服務，沒有實機連線、共用快取或外部持久資料；所有寫入均
- * 由替身記錄並在測例結束釋放。錯組織、非根 BU 主體、既有角色或權限深度漂移都需拒絕；新角色平台預設權限會被故障替身注入並驗證精確取代。
+ * 由替身記錄並在測例結束釋放。錯組織、非根 BU 主體、既有角色或權限深度漂移都需拒絕；新角色平台預設權限會被故障替身注入並逐項移除，只保留 F12 Read。
  * 故障注入與決定性斷言：注入第二個角色關聯已提交後拋出 FaultException，確認補償移除兩個主體關聯、
  * 單一 privilege 與本次新角色；另注入取消訊號與已存在同名角色，確認取消時仍完成回收、既有角色不被採用。
  * 固定失敗角色複本的補救測試另驗證全使用者關聯先盤點、僅移除指定執行者及四個精確角色識別。
  * 角色關聯讀回測試分別注入 SDK 可能回傳的 Guid 與 EntityReference Lookup，確認兩者都維持主體／角色 ID 驗證。
  * 拒絕者有效權限於建立角色後變成非零時，測試要求受限診斷精確標示條件，並驗證補償回到零殘留。
- * 權限替換故障測試注入 Dataverse fault 及「成功回覆但讀回未變」兩種情況，確認原始診斷、最終欄位集合比對與精確回滾。
+ * 權限替換故障測試注入 Dataverse fault、平台預設權限保留及拒絕移除，確認診斷、最終集合比對與精確回滾。
  * 這些合成斷言不代表 D365 9.1 實機寫入已通過。
  */
 using System;
@@ -103,7 +103,11 @@ public sealed class F12MinimalRoleGrantTests
     [Fact]
     public void Apply_ReplacesPlatformDefaultsOnNewRoleWithOnlyF12Read()
     {
-        var service = new GrantService { NewRoleHasDefaultPrivileges = true };
+        var service = new GrantService
+        {
+            NewRoleHasDefaultPrivileges = true,
+            PreserveDefaultPrivilegesAfterReplace = true
+        };
 
         var grant = F12MinimalRoleGrant.Apply(service, default);
 
@@ -111,17 +115,23 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Single(service.RolePrivileges[grant.RoleId]);
         Assert.Equal(Privilege, service.RolePrivileges[grant.RoleId].Single().PrivilegeId);
         Assert.Equal(PrivilegeDepth.Global, service.RolePrivileges[grant.RoleId].Single().Depth);
+        Assert.Equal(4, service.RemovedPrivilegeIds.Count);
     }
 
-    /// <summary>模擬平台接受取代請求但權限未變更，確認最終 Published 清單不符會被定位並回滾。</summary>
+    /// <summary>模擬平台拒絕移除四項預設權限，確認最終清單不符時授權被拒絕並完整回滾。</summary>
     [Fact]
-    public void Apply_ReportsUnchangedPrivilegesAfterReplaceAndRollsBack()
+    public void Apply_RejectsRoleWhenPlatformPrivilegesCannotBeRemoved()
     {
-        var service = new GrantService { NewRoleHasDefaultPrivileges = true, IgnoreReplacePrivileges = true };
+        var service = new GrantService
+        {
+            NewRoleHasDefaultPrivileges = true,
+            PreserveDefaultPrivilegesAfterReplace = true,
+            IgnorePrivilegeRemoval = true
+        };
 
         var failure = Assert.Throws<InvalidDataException>(() => F12MinimalRoleGrant.Apply(service, default));
 
-        Assert.Contains("final-role-privilege-set-count-1-matches-0", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("final-role-privilege-set-count-5-matches-1-depth-Global", failure.Message, StringComparison.Ordinal);
         Assert.True(service.ReplacePrivilegesCalled);
         Assert.Empty(service.Roles);
         Assert.Empty(service.RolePrivileges);
@@ -130,12 +140,19 @@ public sealed class F12MinimalRoleGrantTests
             DeploymentCli.CreateF12FailureDiagnostic(failure));
         var readback = diagnostic.GetProperty("errors").EnumerateArray().First()
             .GetProperty("observedRolePrivileges");
-        Assert.Equal(1, readback.GetProperty("totalCount").GetInt32());
+        Assert.Equal(5, readback.GetProperty("totalCount").GetInt32());
         Assert.False(readback.GetProperty("truncated").GetBoolean());
-        var observed = Assert.Single(readback.GetProperty("privileges").EnumerateArray());
-        Assert.Equal("88888888-8888-4888-8888-888888888888",
-            observed.GetProperty("privilegeId").GetGuid().ToString());
-        Assert.Equal(nameof(PrivilegeDepth.Basic), observed.GetProperty("depth").GetString());
+        var observed = readback.GetProperty("privileges").EnumerateArray().ToArray();
+        Assert.Equal(5, observed.Length);
+        Assert.Equal(new[]
+        {
+            "d71fc8d0-99bc-430e-abd7-d95c64f11e9c",
+            "fecbd29c-df64-4ede-a611-47226b402c22",
+            "cfdd12cf-090b-4599-8302-771962d2350a",
+            "5eb85025-363b-46ea-a77e-ce24159cd231",
+            Privilege.ToString()
+        }.Order(), observed.Select(item => item.GetProperty("privilegeId").GetGuid().ToString()).Order());
+        Assert.All(observed, item => Assert.Equal(nameof(PrivilegeDepth.Global), item.GetProperty("depth").GetString()));
     }
 
     /// <summary>權限替換 fault 需保留原始平台錯誤、定位 request，有界保存本文並回滾本次角色資源。</summary>
@@ -373,7 +390,8 @@ public sealed class F12MinimalRoleGrantTests
         internal bool ConcurrentNamedRoleAfterCreate { get; init; }
         internal bool NewRoleHasDefaultPrivileges { get; init; }
         internal bool FailReplacePrivileges { get; init; }
-        internal bool IgnoreReplacePrivileges { get; init; }
+        internal bool PreserveDefaultPrivilegesAfterReplace { get; init; }
+        internal bool IgnorePrivilegeRemoval { get; init; }
         internal bool AssignmentLookupsAreGuids { get; init; }
         internal bool UnexpectedAssignmentLookupType { get; set; }
         internal bool DeniedGetsF12AfterRoleCreated { get; init; }
@@ -385,6 +403,7 @@ public sealed class F12MinimalRoleGrantTests
         internal int WriteCalls { get; private set; }
         internal int WriteCallsToDenied { get; private set; }
         internal List<Guid> DeletedRoleIds { get; } = [];
+        internal List<Guid> RemovedPrivilegeIds { get; } = [];
 
         /// <summary>建立三個不同啟用主體及空角色基線；測例可注入既有權限與角色狀態。</summary>
         internal GrantService()
@@ -470,16 +489,22 @@ public sealed class F12MinimalRoleGrantTests
                             TraceText = new string('t', 9_000)
                         }, "Injected privilege replacement failure.");
                 ReplacePrivilegesCalled = true;
-                if (IgnoreReplacePrivileges)
-                    return new ReplacePrivilegesRoleResponse();
+                var preservedPrivileges = PreserveDefaultPrivilegesAfterReplace
+                    ? privileges.Where(item => item.PrivilegeId != replace.Privileges.Single().PrivilegeId).ToArray()
+                    : [];
                 privileges.Clear();
+                privileges.AddRange(preservedPrivileges);
                 privileges.AddRange(replace.Privileges);
                 return new ReplacePrivilegesRoleResponse();
             }
             if (request is RemovePrivilegeRoleRequest remove)
             {
                 WriteCalls++;
-                RolePrivileges[remove.RoleId].RemoveAll(item => item.PrivilegeId == remove.PrivilegeId);
+                if (!IgnorePrivilegeRemoval)
+                {
+                    RolePrivileges[remove.RoleId].RemoveAll(item => item.PrivilegeId == remove.PrivilegeId);
+                    RemovedPrivilegeIds.Add(remove.PrivilegeId);
+                }
                 return new RemovePrivilegeRoleResponse();
             }
             throw new InvalidOperationException("Unexpected organization request.");
@@ -515,7 +540,7 @@ public sealed class F12MinimalRoleGrantTests
             entity["statecode"] = new OptionSetValue(0);
             Roles.Add(entity.Id, entity);
             RolePrivileges.Add(entity.Id, NewRoleHasDefaultPrivileges
-                ? [new RolePrivilege { PrivilegeId = Guid.Parse("88888888-8888-4888-8888-888888888888"), Depth = PrivilegeDepth.Basic }]
+                ? DefaultRolePrivileges()
                 : []);
             if (ConcurrentNamedRoleAfterCreate)
             {
@@ -655,6 +680,15 @@ public sealed class F12MinimalRoleGrantTests
             });
             RolePrivileges.Add(roleId, [new RolePrivilege { PrivilegeId = Privilege, Depth = PrivilegeDepth.Global }]);
         }
+
+        /// <summary>模擬 Dataverse 建立安全角色時自動附加的四項 SharePoint 權限。</summary>
+        private static List<RolePrivilege> DefaultRolePrivileges() =>
+        [
+            new() { PrivilegeId = Guid.Parse("d71fc8d0-99bc-430e-abd7-d95c64f11e9c"), Depth = PrivilegeDepth.Global },
+            new() { PrivilegeId = Guid.Parse("fecbd29c-df64-4ede-a611-47226b402c22"), Depth = PrivilegeDepth.Global },
+            new() { PrivilegeId = Guid.Parse("cfdd12cf-090b-4599-8302-771962d2350a"), Depth = PrivilegeDepth.Global },
+            new() { PrivilegeId = Guid.Parse("5eb85025-363b-46ea-a77e-ce24159cd231"), Depth = PrivilegeDepth.Global }
+        ];
 
         /// <summary>建立含固定網域名稱及 BU 查閱的測試主體，不保存憑證或外部狀態。</summary>
         private static Entity User(Guid id, string name, bool wrongBusinessUnit) => new("systemuser", id)
