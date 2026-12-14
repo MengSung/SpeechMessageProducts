@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：補齊 G1-3 在 goodshepherd20 的雙教會配發讀回。由受控測試流程先完成並行啟用，
  * 並保留兩份 F12 清冊、零配發寫前基線，以及能與原意圖對應的同輪並行執行回執。
  * 主要流程：先核對本輪兩組獨立代碼、帳戶與原意圖和時間窗，借用 D365 鎖及具組織守門的短期 SDK 租約。
@@ -45,8 +46,7 @@ public sealed class ActivationAllocationLiveTests(ITestOutputHelper output)
 
         var readback = new ActivationAllocationReadback(ReadFixture("A"), ReadFixture("B"), start, end);
         var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        using var resourceLock = G1ApplicationLiveLock.Open(
-            Path.Combine(common, "SpeechMessage", "locks", "test-env-d365.lock"), "G1-3");
+        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-3");
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
         await using var services = new ServiceCollection().AddToolUtility(configuration, "GoodShepherd2").BuildServiceProvider();

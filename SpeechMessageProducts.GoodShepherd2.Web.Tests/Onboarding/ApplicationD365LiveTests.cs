@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：提供 G1-1 的 LiveGS2 申請驗收，使用真正 Core 送件服務與 D365 資料存取。
  * 主要流程：驗線 A 鎖憑據、固定測試組織名稱與 ID、已發布欄位、兩個 Active 鍵與資料列版本條件。
  * 兩個合成申請人以不同關聯及同一登記號並行送件，工作都結束後才讀回勝出列、同意時間及初始核驗狀態。
@@ -48,7 +49,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
     public async Task Application_D365_CreateReadbackCleanup()
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resourceLock = G1ApplicationLiveLock.Open(Path.Combine(common, "locks", "test-env-d365.lock"));
+        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-1");
         string logs = Path.Combine(common, "evidence", "gs2", "G1-1", Guid.NewGuid().ToString("N"), "Logs");
         await using var diagnostics = new ExceptionDiagnostics(logs,
             outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));

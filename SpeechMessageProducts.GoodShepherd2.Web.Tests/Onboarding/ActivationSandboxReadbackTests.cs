@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
 目的與定位：G1-3 新沙箱交易完成後，以線 A 專用鎖及當輪 F12 清冊驗收 goodshepherd20 付款意圖。
 主要功能與流程：依情境限定當輪教會、意圖、金額及 UTC 下界，核對教會鍵與商戶單鍵讀回同一版本，
 再按主鍵比對建立、最後查單時間與已保存的供應商診斷。這段只負責 D365 端，銀行驗簽及畫面另須同輪回執。
@@ -103,7 +104,7 @@ public sealed class ActivationSandboxReadbackTests
             throw new InvalidOperationException("缺少本輪沙箱測試清冊或預期結果。");
 
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resourceLock = G1ApplicationLiveLock.Open(Path.Combine(common, "locks", "test-env-d365.lock"), "G1-3");
+        using var resourceLock = G1ApplicationLiveLock.OpenD365("G1-3");
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
         using var configurationOwner = (IDisposable)configuration;
         string proof = Path.Combine(common, "evidence", "gs2", "G1-3", Guid.NewGuid().ToString("N"), "Logs");

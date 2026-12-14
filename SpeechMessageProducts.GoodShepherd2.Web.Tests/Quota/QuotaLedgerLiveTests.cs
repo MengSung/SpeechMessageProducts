@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
 目的與定位：驗收 G4-3 正式 D365 quota ledger adapter 在 goodshepherd20 測試教會的自有資料端寫入、原鍵讀回與精確清理。
 主要流程：先讀取核定 g201 F12 清冊並持有 G4-3 測試環境鎖，再驗證固定組織、測試教會唯一有效 Channel 配發及本月已發布月額度；
 以正式 D365QuotaLedgerFactory 建立一筆單點數預扣，同一事件重播並核對仍是原列，最後以原事件鍵讀回列、RowVersion CAS 刪除並驗證零殘留。
@@ -46,8 +47,7 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
     public async Task QuotaLedger_D365ReserveReadbackAndExactCleanup()
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
-        using var resourceLock = G1ApplicationLiveLock.Open(
-            Path.Combine(common, "locks", "test-env-d365.lock"), "G4-3");
+        using var resourceLock = G1ApplicationLiveLock.OpenD365("G4-3");
         using var handoff = File.OpenRead(Path.Combine(common, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json"));
         Assert.InRange(handoff.Length, 1, 16384);
         using var document = JsonDocument.Parse(handoff);

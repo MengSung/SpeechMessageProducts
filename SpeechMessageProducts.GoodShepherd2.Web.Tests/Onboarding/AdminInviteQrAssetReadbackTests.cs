@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當包的把手。
  * 目的與定位：CX-009 管理員邀請的公開原圖與預覽驗收。實機入口只讀部署者交付的兩個 T01 取圖位置。
  * 主要流程：逐張以有界 PNG 解碼及獨立 QR 讀取確認唯一可掃描結果，並與同一已核定的 LINE 加好友網址精確比較。
  * 使用邊界與維護：兩個 HTTPS 取圖位置及加好友網址由同一 T01 測試交接提供。單案短效 client 禁止轉址、Cookie 和憑證。
@@ -197,7 +198,7 @@ public sealed class AdminInviteQrAssetReadbackTests(ITestOutputHelper output)
 
         string root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         string locks = Path.Combine(root, "SpeechMessage", "locks");
-        using var d365Lock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-d365.lock"), "G1-5");
+        using var d365Lock = G1ApplicationLiveLock.OpenD365("G1-5");
         using var lineLock = G1ApplicationLiveLock.Open(Path.Combine(locks, "test-env-line.lock"), "G1-5");
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
