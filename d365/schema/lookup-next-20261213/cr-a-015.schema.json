@@ -136,9 +136,43 @@
           "type": "string",
           "phase": 12,
           "maxLength": 400
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_trialid",
+          "displayName": "試用案件",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2trialclaim_scope",
+          "attributes": [
+            "new_tenantid",
+            "new_trialid",
+            "new_generation"
+          ]
+        },
+        {
+          "logicalName": "new_ak_gs2trialclaim_operation",
+          "attributes": [
+            "new_tenantid",
+            "new_operationid"
+          ]
+        }
+      ]
     },
     {
       "logicalName": "new_gs2cleanupresource",
@@ -268,9 +302,39 @@
           "phase": 12,
           "behavior": "UserLocal",
           "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_trialid",
+          "displayName": "試用案件",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2cleanupresource_resource",
+          "attributes": [
+            "new_tenantid",
+            "new_trialid",
+            "new_generation",
+            "new_resourcekind",
+            "new_entitylogicalname",
+            "new_resourceid"
+          ]
+        }
+      ]
     },
     {
       "logicalName": "new_gs2menuswap",
@@ -384,9 +448,79 @@
           "phase": 12,
           "behavior": "UserLocal",
           "format": "DateAndTime"
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_trialid",
+          "displayName": "試用案件",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_originalchannelid",
+          "displayName": "原 Channel",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_linechannel",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_targetchannelid",
+          "displayName": "目的 Channel",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_linechannel",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_originalmenusetid",
+          "displayName": "原宮格",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_menuset",
+          "cascadeMerge": "NoCascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_targetmenusetid",
+          "displayName": "目的宮格",
+          "type": "lookup",
+          "phase": 12,
+          "target": "new_menuset",
+          "cascadeMerge": "NoCascade",
+          "required": true
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2menuswap_trialgeneration",
+          "attributes": [
+            "new_tenantid",
+            "new_trialid",
+            "new_generation"
+          ]
+        },
+        {
+          "logicalName": "new_ak_gs2menuswap_operation",
+          "attributes": [
+            "new_tenantid",
+            "new_operationid"
+          ]
+        }
+      ]
     },
     {
       "logicalName": "new_gs2trialjob",
@@ -496,9 +630,44 @@
               "label": "失敗"
             }
           ]
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_trialid",
+          "displayName": "試用案件",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2trialjob_scope",
+          "attributes": [
+            "new_tenantid",
+            "new_trialid",
+            "new_generation",
+            "new_jobkind"
+          ]
+        },
+        {
+          "logicalName": "new_ak_gs2trialjob_jobkey",
+          "attributes": [
+            "new_tenantid",
+            "new_jobkey"
+          ]
+        }
+      ]
     },
     {
       "logicalName": "new_gs2lifecycleincident",
@@ -616,9 +785,35 @@
           "behavior": "UserLocal",
           "format": "DateAndTime",
           "required": true
+        },
+        {
+          "logicalName": "new_tenantid",
+          "displayName": "教會",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
+        },
+        {
+          "logicalName": "new_trialid",
+          "displayName": "試用案件",
+          "type": "lookup",
+          "phase": 12,
+          "target": "account",
+          "cascadeMerge": "Cascade",
+          "required": true
         }
       ],
-      "keys": []
+      "keys": [
+        {
+          "logicalName": "new_ak_gs2lifecycleincident_key",
+          "attributes": [
+            "new_tenantid",
+            "new_incidentkey"
+          ]
+        }
+      ]
     }
   ]
 }
