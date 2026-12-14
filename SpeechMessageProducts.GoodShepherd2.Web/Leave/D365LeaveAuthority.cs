@@ -49,7 +49,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
     private const int MaximumSdkOperations = 900;
     private const int MaximumRequestRows = 1024;
     private const int MaximumLedgerRows = 32768;
-    private const string ApproveFeature = LeaveApprovalHandler.Feature;
+    private const string ApproveFeature = "leave_approve";
     private const string TyphoonFeature = "leave.typhoon";
     private const string ApplyFeature = "leave.apply";
     private readonly IDataverseConnectionManager manager;
@@ -108,18 +108,18 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
     /// 檔案發布或回覆遺失只能沿同一附件鍵、同一摘要讀回；成功後清零並歸還本文緩衝區。
     /// </summary>
     public async Task<LeaveAttachmentKey?> SaveForApplicantAsync(LeaveActorScope applicant, Guid requestId,
-        string idempotencyKey, Stream content, CancellationToken cancellationToken)
+        Stream content, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);
         cancellationToken.ThrowIfCancellationRequested();
         if (files is null || applicant.TenantId == Guid.Empty || applicant.ContactId == Guid.Empty ||
-            requestId == Guid.Empty || !LeaveAttachmentEndpoints.IsValidIdempotencyKey(idempotencyKey))
+            requestId == Guid.Empty)
             throw ContractGap();
         if (!await CanUploadAsync(applicant, requestId, cancellationToken).ConfigureAwait(false))
             return null;
 
         var key = new LeaveAttachmentKey(applicant.TenantId, requestId, DeterministicGuid.Create(
-            "gs2.leave.attachment.v1", applicant.TenantId, requestId, applicant.ContactId, idempotencyKey));
+            "gs2.leave.attachment.v1", applicant.TenantId, requestId, applicant.ContactId, requestId.ToString("D")));
         const int limit = FileSystemPrivateAttachmentStore.DefaultMaximumBytes;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(limit + 1);
         try
@@ -557,7 +557,7 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         row.GetAttributeValue<string>("new_subjectentity") == D365LeaveSchema.LeaveRequest &&
         row.GetAttributeValue<string>("new_subjectid") == requestId.ToString("N") &&
         row.GetAttributeValue<string>("new_approverfeature") == ApproveFeature &&
-        row.GetAttributeValue<string>("new_type") == LeaveApprovalHandler.Prefix + version.ToString(CultureInfo.InvariantCulture);
+        row.GetAttributeValue<string>("new_type") == "gs2_leave_v" + version.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// 在固定組織 lease 仍由呼叫端持有時，驗證完整候選交易不超過核定上限，再以單一 ExecuteTransaction 送出。
