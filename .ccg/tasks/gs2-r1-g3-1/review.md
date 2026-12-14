@@ -11,3 +11,8 @@
 2026-12-14 02:55 Asia/Taipei (UTC+08:00)｜goodshepherd20 Projection 1／1 通過；CalendarSources 在 new_reminderdispatch RetrieveEntity 回缺實體，未進資料列 I/O。TRX SHA-256 6D460302CEBDFBD262BE1F7C70D1C244DCBCC1DB9B9AF892AFF18B7C586E4B25。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-14 03:12 Asia/Taipei (UTC+08:00)｜以正式 -WorkPackage G3-1 執行唯讀閘門，Projection 1／1、CalendarSources 因 new_reminderdispatch 缺實體失敗，TRX SHA-256 E5F424AA4E49CE4E0BF970643C8C88C2EFFD557E8496D8C46563D70C82818BEE。
+
+
+2026-12-14 12:59 Asia/Taipei (UTC+08:00)｜本地審查：新增 LiveGS2 測試只注入測試組件私有 fence，且以隨機 Contact、教會、來源 GUID 及主鍵全部吻合才清理；正式 Host 無此註冊。3／3 實機通過，intent／readback／cleanup 零殘留。外部雙模型審查因供應商額度不足未完成，沒有標成通過。下一步仍需補 reminder／dispatch 持久層及 F4 owner。
+
+2026-12-14 13:07 Asia/Taipei (UTC+08:00)｜本地補驗新增 LiveGS2 測試會編譯且 Calendar 離線集合 52／52 通過。TRX C:/ProgramData/SpeechMessage/evidence/gs2/G3-1/owned-rows-live-20261214/offline-recheck/tests_net10.0_20261214130708.trx，SHA-256 DAB2190AB900E7E73BDDEFE41DDD3FE4B2893B6C12E7608925259D5DF18E455E。外部雙模型審查因供應商額度不足未完成。
