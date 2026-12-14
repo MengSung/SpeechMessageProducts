@@ -4,7 +4,8 @@
  * 目的與定位：提供 F12 首次註冊前，僅含 `prvReadnew_f12execute` 的最小 goodshepherd20 測試角色授權流程。
  * 主要流程：呼叫端先核對固定測試組織、三個受限測試主體、唯一 privilege 與根業務單位；本型別在同一
  * SDK 租約中建立新的專用安全角色，將完整 privilege 集合取代為一項 Global Read privilege，
- * 指派執行者及操作者，最後讀回角色完整 privilege 集合及三方有效權限。拒絕者永不指派。
+ * 指派執行者及操作者，最後讀回角色完整 privilege 集合及三方有效權限。角色關聯查詢會驗證並接受
+ * Dataverse SDK 回傳的 Guid 或 EntityReference Lookup 形狀；拒絕者永不指派。
  * 平台建立新角色時可能帶有預設權限，因此只有對本次新建 RoleId 執行取代，絕不修改既有角色。
  * 成功回傳可供受限清冊保存的識別與回收資料。
  * 信任邊界與隔離：本型別不接受呼叫者提供的角色名稱、Privilege ID、主體 ID 或組織名稱；身份均由固定
@@ -12,7 +13,7 @@
  * 生命週期與失敗處理：SDK 服務由外層單次租約擁有，本型別不快取、不保留背景工作。任何新增／指派後
  * 的不一致都按本次已知識別反向移除指派、權限與新角色。每個 SDK 步驟在 operation-local 狀態記錄固定
  * 作業階段與 request 類型，失敗時附於原始例外供受限回執診斷，不替換例外型別或本文。
- * 對 2026-12-15 的特定失敗嘗試，額外受限回收方法只辨識三筆固定 RoleId/BU，先確認所有直接指派
+ * 對 2026-12-15 的特定失敗嘗試，額外受限回收方法只辨識四筆固定 RoleId/BU，先確認所有直接指派
  * 僅屬固定執行者，再依序移除關聯、角色並讀回零殘留；不按名稱廣泛刪除或碰觸其他角色。
  * 驗證方式：部署測試以合成 IOrganizationService 注入錯組織、權限漂移、拒絕者授權、回讀不完整及中途
  * SDK fault，斷言首寫前拒絕、成功時僅一項權限、拒絕者零權限，以及失敗後資源與資料狀態回到基線。
@@ -46,7 +47,8 @@ internal static class F12MinimalRoleGrant
     [
         new(Guid.Parse("299f2612-72a7-49c1-8a94-17cd14eceb52"), Guid.Parse("f49a8529-c541-e611-babc-00155d006408")),
         new(Guid.Parse("65801270-590a-400d-bba3-625460c4b7be"), Guid.Parse("b74e970c-4f34-e711-80d6-00155d00640b")),
-        new(Guid.Parse("1b88d1f6-4a21-41a7-a801-e0bee094e87f"), Guid.Parse("45c65cc2-b361-ea11-8113-00155d006601"))
+        new(Guid.Parse("1b88d1f6-4a21-41a7-a801-e0bee094e87f"), Guid.Parse("45c65cc2-b361-ea11-8113-00155d006601")),
+        new(Guid.Parse("3df8cf1c-dcf9-4bdf-9af4-6d161a701d8f"), Guid.Parse("f49a8529-c541-e611-babc-00155d006408"))
     ];
 
     /// <summary>成功讀回後的受限回執資料，不含密碼或其他憑證。</summary>
@@ -215,7 +217,7 @@ internal static class F12MinimalRoleGrant
         Rollback(service, attempt, grant.BusinessUnitId, CancellationToken.None);
     }
 
-    /// <summary>回收 03:48 失敗嘗試建立的三筆精確角色複本，先刪根角色以移除其繼承複本。</summary>
+    /// <summary>回收已列入清冊的四筆失敗嘗試角色複本，先刪根角色以移除其繼承複本。</summary>
     /// <param name="service">仍由呼叫端獨占持有的 goodshepherd20 SDK 服務。</param>
     /// <param name="ct">呼叫端取消訊號，補償執行由呼叫端提供不可取消 token。</param>
     /// <returns>本次精確移除的角色識別。</returns>
@@ -507,13 +509,26 @@ internal static class F12MinimalRoleGrant
         ct.ThrowIfCancellationRequested();
         var rows = service.RetrieveMultiple(query);
         if (rows.MoreRecords || rows.Entities.Any(row =>
-                row.GetAttributeValue<EntityReference>("systemuserid") is not { LogicalName: "systemuser" } user || user.Id != userId ||
-                row.GetAttributeValue<EntityReference>("roleid") is not { LogicalName: "role" } role || role.Id == Guid.Empty))
+                row.LogicalName != "systemuserroles" ||
+                ReadLookupId(row, "systemuserid", "systemuser") != userId ||
+                ReadLookupId(row, "roleid", "role") == Guid.Empty))
             throw Invalid();
-        var ids = rows.Entities.Select(row => row.GetAttributeValue<EntityReference>("roleid")!.Id).ToArray();
+        var ids = rows.Entities.Select(row => ReadLookupId(row, "roleid", "role")).ToArray();
         if (ids.Distinct().Count() != ids.Length)
             throw Invalid();
         return ids.ToHashSet();
+    }
+
+    /// <summary>讀取 Dataverse 查詢可能回傳的 GUID 或 EntityReference Lookup 表示，並驗證目標型別與非空 ID。</summary>
+    private static Guid ReadLookupId(Entity row, string attributeName, string expectedLogicalName)
+    {
+        return row.GetAttributeValue<object>(attributeName) switch
+        {
+            Guid id when id != Guid.Empty => id,
+            EntityReference { Id: var id, LogicalName: var logicalName }
+                when id != Guid.Empty && logicalName == expectedLogicalName => id,
+            _ => throw Invalid()
+        };
     }
 
     /// <summary>讀取主體有效 F12 權限深度，用於證明允許者與拒絕者的最終權限狀態。</summary>
