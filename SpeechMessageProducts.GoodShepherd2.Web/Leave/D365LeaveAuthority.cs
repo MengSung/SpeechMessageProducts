@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 每日帳本及派送列使用共用單列組裝方法，實機容量測試直接使用相同映射，授權與同案檢查仍由外層交易負責。
  *
  * 目的與定位：G3-4 的 goodshepherd20 差勤資料端，實作 Core ILeaveAuthority 並以 D365 同交易保存請假、每日明細、
  * F9 收據、額度分錄、稽核及 F4/F5/Calendar outbox。假別與工作日曆僅讀取教會已確認且有完整版本的正式資料。
@@ -645,6 +646,48 @@ internal sealed partial class D365LeaveAuthority : ILeaveAuthority, ILeaveAttach
         row["new_calendardeliverystate"] = "Pending";
     }
 
+    /// <summary>組裝已由當次交易核對過教會、人員、假別與原事件的帳本列。只保存正分鐘及明確種類。</summary>
+    internal static Entity CreateLedgerRow(Guid tenantId, Guid profileId, Guid leaveTypeId, Guid entryId,
+        int kind, int minutes, DateTime now)
+    {
+        if (tenantId == Guid.Empty || profileId == Guid.Empty || leaveTypeId == Guid.Empty ||
+            entryId == Guid.Empty || minutes <= 0 || kind is < 100000000 or > 100000003 || now.Kind != DateTimeKind.Utc)
+            throw ContractGap();
+        return new Entity(D365LeaveSchema.LeaveLedger, entryId)
+        {
+            ["new_name"] = entryId.ToString("D"),
+            ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, tenantId),
+            ["new_staffprofileid"] = new EntityReference(D365LeaveSchema.StaffProfile, profileId),
+            ["new_leavetypeid"] = new EntityReference(D365LeaveSchema.LeaveType, leaveTypeId),
+            ["new_entrykey"] = entryId.ToString("D"),
+            ["new_entrytype"] = new OptionSetValue(kind),
+            ["new_minutes"] = minutes,
+            ["new_entryon"] = now
+        };
+    }
+
+    /// <summary>原事件及目的決定唯一列，兩個子事件只可在送出之前附在同一個未持久化的帳本事件。</summary>
+    internal static Entity CreateOutboxRow(Guid tenantId, Guid requestId, Guid eventId, int target, int eventKind, string json)
+    {
+        if (tenantId == Guid.Empty || requestId == Guid.Empty || eventId == Guid.Empty ||
+            json is not { Length: > 0 and <= 4000 }) throw ContractGap();
+        var id = DeterministicGuid.Create("gs2.leave.outbox", tenantId, eventId, target, eventKind);
+        string operation = eventId.ToString("D");
+        return new Entity(D365LeaveSchema.LeaveOutbox, id)
+        {
+            ["new_name"] = operation,
+            ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, tenantId),
+            ["new_leaverequestid"] = new EntityReference(D365LeaveSchema.LeaveRequest, requestId),
+            ["new_operationid"] = operation,
+            ["new_target"] = new OptionSetValue(target),
+            ["new_eventkind"] = new OptionSetValue(eventKind),
+            ["new_payloadversion"] = 1,
+            ["new_payload"] = json,
+            ["new_status"] = new OptionSetValue(100000000),
+            ["new_attemptcount"] = 0
+        };
+    }
+
     /// <summary>固定安全錯誤不包含教會、會友、案件、SDK 輸入或付款／附件內容。</summary>
     private static LeavePersistenceContractException ContractGap() => new();
 
@@ -676,7 +719,6 @@ internal sealed partial class D365LeaveAuthority : ILeaveAuthority, ILeaveAttach
         private const int LedgerUse = 100000001;
         private const int LedgerReturn = 100000002;
         private const int LedgerSettlement = 100000003;
-        private const int OutboxPending = 100000000;
         private const int OutboxTargetF9 = 100000000;
         private const int OutboxTargetF4 = 100000001;
         private const int OutboxTargetF5 = 100000002;
@@ -1082,17 +1124,8 @@ internal sealed partial class D365LeaveAuthority : ILeaveAuthority, ILeaveAttach
                 LeaveLedgerKind.Settlement => LedgerSettlement,
                 _ => throw ContractGap()
             };
-            var entity = new Entity(D365LeaveSchema.LeaveLedger, entry.Id)
-            {
-                ["new_name"] = entry.Id.ToString("D"),
-                ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, TenantId),
-                ["new_staffprofileid"] = new EntityReference(D365LeaveSchema.StaffProfile, profile.Id),
-                ["new_leavetypeid"] = new EntityReference(D365LeaveSchema.LeaveType, leaveType.Id),
-                ["new_entrykey"] = entry.Id.ToString("D"),
-                ["new_entrytype"] = new OptionSetValue(kind),
-                ["new_minutes"] = Math.Abs(entry.MinutesDelta),
-                ["new_entryon"] = timeProvider.GetUtcNow().UtcDateTime
-            };
+            var entity = CreateLedgerRow(TenantId, profile.Id, leaveType.Id, entry.Id, kind,
+                Math.Abs(entry.MinutesDelta), timeProvider.GetUtcNow().UtcDateTime);
             AddCreateOrExactReadback(D365LeaveSchema.LeaveLedger, entity, ["new_entrykey"], entry.Id.ToString("D"));
             if (entry.RequestId is { } requestId && requestId != Guid.Empty)
                 QueueOutbox(DeterministicGuid.Create("gs2.leave.ledger.event", entry.Id), OutboxTargetF4,
@@ -1831,19 +1864,7 @@ internal sealed partial class D365LeaveAuthority : ILeaveAuthority, ILeaveAttach
                 stagedOutbox.Add(id, (requestId, json));
                 return;
             }
-            var row = new Entity(D365LeaveSchema.LeaveOutbox, id)
-            {
-                ["new_name"] = operation,
-                ["new_tenantid"] = new EntityReference(D365LeaveSchema.Account, TenantId),
-                ["new_leaverequestid"] = new EntityReference(D365LeaveSchema.LeaveRequest, requestId),
-                ["new_operationid"] = operation,
-                ["new_target"] = new OptionSetValue(target),
-                ["new_eventkind"] = new OptionSetValue(eventKind),
-                ["new_payloadversion"] = 1,
-                ["new_payload"] = json,
-                ["new_status"] = new OptionSetValue(OutboxPending),
-                ["new_attemptcount"] = 0
-            };
+            var row = CreateOutboxRow(TenantId, requestId, eventId, target, eventKind, json);
             writes.Add(new CreateRequest { Target = row });
             stagedOutbox.Add(id, (requestId, json));
             if (target == OutboxTargetF4 && eventKind == OutboxDecision)
