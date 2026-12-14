@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12 已確認三主體零有效權限，續核專用 ExecutePrivilege、父動作同交易執行身分與基線回收證據。G3 續驗歷史兩端及現場五表。",
+  "nextAction": "CR-A-016／020／021 合批與 F12 正式授權、註冊回收驗證。G3-0 46／46。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"

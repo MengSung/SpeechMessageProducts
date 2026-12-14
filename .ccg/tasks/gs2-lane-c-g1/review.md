@@ -465,3 +465,8 @@ F12Parent 51／51、組件讀回 12／12、文件 3,382 檔零失敗。外部雙
 2026-12-14 21:01 Asia/Taipei (UTC+08:00) goodshepherd20 三個測試帳號跨兩份清冊逐一比對 systemuserid，均啟用、互異、直接角色與有效權限均為零，均非部署者。名稱含 F12 的 18 項權限全屬三張業務表的資料操作。專用 ExecutePrivilege 尚待確認。未指派角色、未註冊，兩次用後均釋放操作鎖。 離線 8／8。D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-inventory-2055\tests_net10.0_20261214205812.trx。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-14 21:38 Asia/Taipei (UTC+08:00)｜G3-0 goodshepherd20 LiveGS2 46／46。22 表缺範圍拒絕、20 鍵拒重、競爭、精確清理與兩項結構均通過。場地鎖獨立組件僅新增組件、型別及同步 Create PreValidation 步驟，verify 回零。 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\g30-venue-2137\tests_net10.0_20261214213848.trx。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 22:01 Asia/Taipei (UTC+08:00)｜F12 V2 入口、執行期檢查與註冊回收離線通過。外部雙模型審查因供應商額度不足未完成。專用權限與獨立驗收清冊尚未接通，禁止啟用。
+D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/f12-v2-2153/tests_net48_20261214215422.trx 292／292
+D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/c-guard-1214-v22156/tests_net10.0_20261214215709.trx 13／13
+D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/plugins/f12/Release/net462/SpeechMessage.Dynamics.F12.Plugins.dll SHA-256 114C35346310C1D62C9099954F8AB8E92CDFDCB766D9CAA4AD1BE516CEBD1E8A，sn -vf 成功，尚未部署。

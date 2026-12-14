@@ -12,6 +12,8 @@
  * 註冊前重新查七種元件，模擬封存盤點後出現保留名稱、舊別名或從屬欄位，以及分頁或回覆缺件。
  * 逐列成功後重新查完整父子圖，注入後段漏列、重號、錯父、錯型及額外綁定，確認沒有成功回執或重送。
  * 首次註冊以獨立時計與無核定回合的前後查詢隔離，模擬授權競爭後須保留逐筆證據且無完成圖。
+ * 以獨立租約模擬首次註冊回收；驗收失敗、取消或部分成功均須依正式識別及版本回滾。額外子列、錯誤主體、
+ * 錯誤版本與讀回殘留均不得產生清理成功回執。每案核對租約歸零，替身只保存合成 SDK 列。
  * 以單案 SDK 替身回放父子新增、讀回與回覆中斷，按發送筆數及原件目錄驗證中止，最後由測試刪除暫存目錄。
  * 使用邊界與維護：測試不讀真正角色、憑證或資料，不連 D365 或 SQL，不發布也不註冊。
  * 唯一輸入檔明示且限 32 KiB，同步關閉。所有合成主鍵只活在測試方法，沒有共用狀態或背景工作。
@@ -74,16 +76,69 @@ public sealed class F12ParentDeploymentPreflightTests
             try
             {
                 var error = Record.Exception(() => F12ParentRegistration.RegisterForQualification(sdk, directory.FullName,
-                    wire, approval, initial, deployer, cancellation.Token));
+                    wire, approval, initial, deployer, sdk, _ => { }, cancellation.Token));
                 if (fault == "ok") Assert.Null(error);
                 else Assert.IsType<InvalidDataException>(error);
                 Assert.Equal(fault is "ok" or "late-grant" ? 121 : 0, sdk.Creates);
                 Assert.Equal(fault == "ok", File.Exists(Path.Combine(directory.FullName, "f12-registered-graph.json")));
                 if (fault != "ok") continue;
                 Assert.Equal(2, sdk.GrantReads);
+                Assert.Equal(121, sdk.Deleted);
+                Assert.Equal(0, sdk.OpenLeases);
+                Assert.True(File.Exists(Path.Combine(directory.FullName, "f12-rollback-verified.json")));
                 using var json = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory.FullName, "f12-qualification-only.json")));
                 Assert.Equal(clock.EvidenceId, json.RootElement.GetProperty("clock").GetProperty("evidenceId").GetGuid());
                 Assert.False(json.RootElement.GetProperty("businessEnabled").GetBoolean());
+            }
+            finally { directory.Delete(true); }
+        }
+    }
+
+    /// <summary>
+    /// 以獨立讀回替身重播首輪失敗。授權圖外的子列、欄位或版本變動均須阻止整批刪除；
+    /// 已提交但讀回殘留或回覆遺失時不可重送或簽發成功回執。取消只停止驗收，仍須排空清理。
+    /// </summary>
+    [WireFact]
+    public void QualificationRollbackRequiresOwnedGraphAndVerifiedAbsence()
+    {
+        var wire = ReadWire();
+        foreach (var fault in new[] { "qualification-failure", "cancel", "lost", "lost-first", "lost-child", "rollback-extra", "rollback-replaced", "rollback-version",
+            "rollback-shape", "rollback-deployer", "rollback-residue", "rollback-name", "rollback-unknown" })
+        {
+            var (approval, observed) = NewFixture();
+            var clock = new Preflight.ClockReadback(Guid.NewGuid(), observed.Target.ObservationId, approval.ClockAuthorityId, true);
+            var initial = new Preflight.FirstRegistration(observed.Target, observed.Components, observed.Options,
+                observed.Columns, observed.Plugin, observed.Access, clock);
+            using var cancellation = new CancellationTokenSource();
+            var deployer = Guid.NewGuid();
+            var sdk = new RegistrationService(observed.Target, approval.Plugin, observed.Access, fault, cancellation, deployer);
+            var directory = Directory.CreateTempSubdirectory("f12-rollback-");
+            try
+            {
+                var failure = Record.Exception(() => F12ParentRegistration.RegisterForQualification(sdk, directory.FullName,
+                    wire, approval, initial, deployer, sdk, _ =>
+                    {
+                        if (fault == "qualification-failure") throw new InvalidOperationException();
+                    }, cancellation.Token));
+                if (fault == "qualification-failure") Assert.IsType<InvalidOperationException>(failure);
+                else if (fault == "cancel") Assert.IsType<OperationCanceledException>(failure);
+                else if (fault is "lost" or "lost-first" or "rollback-unknown") Assert.IsType<TimeoutException>(failure);
+                else if (fault == "lost-child")
+                    Assert.Collection(Assert.IsType<AggregateException>(failure).InnerExceptions,
+                        error => Assert.IsType<TimeoutException>(error), error => Assert.IsType<InvalidDataException>(error));
+                else Assert.IsType<InvalidDataException>(failure);
+                var expected = fault switch
+                {
+                    "cancel" => 2,
+                    "lost" => 1,
+                    "qualification-failure" or "rollback-residue" or "rollback-name" or "rollback-unknown" => 121,
+                    _ => 0
+                };
+                Assert.Equal(expected, sdk.Deleted);
+                Assert.Equal(expected == 0 ? 0 : 1, sdk.Transactions);
+                Assert.Equal(0, sdk.OpenLeases);
+                Assert.Equal(fault is "qualification-failure" or "cancel" or "lost" or "lost-first",
+                    File.Exists(Path.Combine(directory.FullName, "f12-rollback-verified.json")));
             }
             finally { directory.Delete(true); }
         }
@@ -345,8 +400,23 @@ public sealed class F12ParentDeploymentPreflightTests
 
     /// <summary>單案保存有界合成元件，供逐列及成圖讀回；未預期 SDK 訊息立即失敗。</summary>
     private sealed class RegistrationService(Preflight.Target target, Preflight.PluginIdentity parent, Preflight.AccessReadback access, string fault,
-        CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService
+        CancellationTokenSource cancellation, Guid deployer) : SchemaMetadataTests.MetadataService, IOrganizationConnector
     {
+        /// <summary>依序計算清理連線、交易及刪除數，以檢查不確定回覆沒有觸發重送。</summary>
+        internal int OpenLeases, Transactions, Deleted;
+        private int connections;
+
+        /// <summary>各租約共用案例內的合成資料庫，釋放時扣除持有數，禁止超出核定複本。</summary>
+        public OrganizationLease Connect(string organization)
+        {
+            Assert.Equal("goodshepherd20", organization);
+            Assert.Equal(0, OpenLeases);
+            if (fault == "lost-first") NameReads.Clear();
+            connections++;
+            OpenLeases++;
+            return new OrganizationLease(this, () => OpenLeases--);
+        }
+
         private Entity? last;
         private readonly List<Entity> registered = new(121);
         /// <summary>保存當次成功建立的父動作主鍵供子列驗證，隨測試替身一起釋放。</summary>
@@ -408,6 +478,30 @@ public sealed class F12ParentDeploymentPreflightTests
                 if (fault == "granted" || fault == "late-grant" && GrantReads == 2)
                     grants.Entities.Add(new Entity(read.EntityName, Guid.NewGuid()));
                 return grants;
+            }
+            if (connections == 1 && fault != "lost-first")
+            {
+                var rows = registered.Where(item => item.LogicalName == read.EntityName).ToList();
+                Assert.Equal(fault == "lost-child" && read.EntityName != "customapi" ? 1 : rows.Count + 1, read.PageInfo.Count);
+                if (read.EntityName == "customapiresponseproperty" && fault == "rollback-extra")
+                    rows.Add(new Entity(read.EntityName, Guid.NewGuid()));
+                if (read.EntityName == "customapi" && fault == "rollback-replaced") rows[0]["versionnumber"] = 999L;
+                if (read.EntityName == "customapi" && fault == "rollback-version") rows[0]["versionnumber"] = 0L;
+                if (read.EntityName == "customapi" && fault == "rollback-shape") rows[0]["executeprivilegename"] = "foreign";
+                return new EntityCollection(rows) { EntityName = read.EntityName };
+            }
+            if (connections == 2 || fault == "lost-first" && connections == 1)
+            {
+                Assert.Empty(registered);
+                if (read.Criteria.Conditions.SingleOrDefault()?.AttributeName == read.EntityName + "id")
+                {
+                    var ids = read.Criteria.Conditions.Single().Values.Cast<Guid>();
+                    Assert.All(ids, id => Assert.NotEqual(Guid.Empty, id));
+                    var remaining = new EntityCollection { EntityName = read.EntityName };
+                    if (fault == "rollback-residue") remaining.Entities.Add(new Entity(read.EntityName, ids.First()));
+                    return remaining;
+                }
+                return ReadReservedNames(read);
             }
             if (Creates != 0) return ReadRegisteredGraph(read);
             if (read.EntityName is "workflow" or "customapi" or "customapirequestparameter" or "customapiresponseproperty" ||
@@ -555,6 +649,7 @@ public sealed class F12ParentDeploymentPreflightTests
             Assert.Contains(Legacy, names);
             Assert.Contains(F12ParentDeploymentPreflightTests.Create, names);
             var result = new EntityCollection { EntityName = read.EntityName };
+            if (connections == 2 && fault == "rollback-name") result.MoreRecords = true;
             if ((fault, read.EntityName) is ("names-legacy", "sdkmessage") or ("names-parent", "customapi")
                 or ("names-child", "customapiresponseproperty"))
                 result.Entities.Add(new Entity(read.EntityName, Guid.NewGuid()));
@@ -622,7 +717,7 @@ public sealed class F12ParentDeploymentPreflightTests
                 } } };
             if (request is WhoAmIRequest)
                 return new WhoAmIResponse { Results = { ["OrganizationId"] = target.OrganizationId,
-                    ["UserId"] = fault == "wrong-deployer" ? Guid.NewGuid() : deployer } };
+                    ["UserId"] = fault == "wrong-deployer" || connections > 0 && fault == "rollback-deployer" ? Guid.NewGuid() : deployer } };
             if (request is RetrieveUserPrivilegesRequest readPrivileges)
             {
                 Assert.Equal(0, Creates);
@@ -639,11 +734,35 @@ public sealed class F12ParentDeploymentPreflightTests
                 }
                 return response;
             }
+            if (request is ExecuteTransactionRequest transaction)
+            {
+                Assert.Equal(1, connections);
+                Assert.Equal(1, ++Transactions);
+                Assert.True(transaction.ReturnResponses);
+                Assert.Equal(registered.Count, transaction.Requests.Count);
+                var responses = new OrganizationResponseCollection();
+                foreach (var item in transaction.Requests)
+                {
+                    var delete = Assert.IsType<DeleteRequest>(item);
+                    Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, delete.ConcurrencyBehavior);
+                    var row = Assert.Single(registered, candidate => candidate.Id == delete.Target.Id);
+                    Assert.Equal(row.LogicalName, delete.Target.LogicalName);
+                    Assert.Equal(row.GetAttributeValue<long>("versionnumber").ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        delete.Target.RowVersion);
+                    Assert.DoesNotContain(registered, other => other.GetAttributeValue<EntityReference>("customapiid")?.Id == row.Id);
+                    registered.Remove(row);
+                    Deleted++;
+                    responses.Add(new DeleteResponse());
+                }
+                NameReads.Clear();
+                if (fault == "rollback-unknown") throw new TimeoutException();
+                return new ExecuteTransactionResponse { Results = { ["Responses"] = responses } };
+            }
             if (request is CreateRequest create)
             {
                 Assert.Equal("SpeechMessageCore", create.Parameters["SolutionUniqueName"]);
                 Creates++;
-                if (Creates == 2 && fault == "lost") throw new TimeoutException();
+                if (Creates == 2 && fault == "lost" || Creates == 1 && fault == "lost-first") throw new TimeoutException();
                 var row = create.Target;
                 Assert.Equal(Guid.Empty, row.Id);
                 var id = Guid.NewGuid();
@@ -670,7 +789,9 @@ public sealed class F12ParentDeploymentPreflightTests
                 }
                 last = new Entity(row.LogicalName, id);
                 foreach (var pair in row.Attributes) last[pair.Key] = pair.Value;
+                last["versionnumber"] = (long)Creates;
                 registered.Add(last);
+                if (fault == "lost-child" && Creates == 2) throw new TimeoutException();
                 if (fault == "wrong-parent" && Creates == 2)
                     last["customapiid"] = new EntityReference("customapi", Guid.NewGuid());
                 if (fault == "cancel" && Creates == 2) cancellation.Cancel();
