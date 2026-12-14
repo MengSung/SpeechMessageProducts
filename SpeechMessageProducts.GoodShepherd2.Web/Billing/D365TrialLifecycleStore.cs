@@ -7,7 +7,7 @@
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
  * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
  * 適用範圍與不變條件：內部占用列儲存只以同教會的伺服器主鍵、世代與操作鍵建立及核對原列，不更新帳戶、
- * 發出付款許可或改寫既有狀態。待查原單須有已發布的不可變商戶與世代綁定，只准讀回。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。其餘流程仍欠同交易 F8、
+ * 發出付款許可或改寫既有狀態。已占用的到期請款只按原操作與對帳工作讀回，不給重送權。待查原單須有已發布的不可變商戶與世代綁定，只准讀回。雙鍵不一致、逾時及衝突皆不重送。清理及換版異常另由同類別的異常檔核對原工作後只新增紀錄。其餘流程仍欠同交易 F8、
  * account RowVersion CAS、原商戶單及排程復原契約，通過 metadata 後仍須拒絕，不可用低階資料列代替權威判定。
  * 使用邊界與維護：manager 由 Host 擁有，本類只借用並確定釋放一次 lease；任何 SDK 身分或 metadata 故障淘汰該 lease。
  * 同步 SDK 操作在返回前完整排空，呼叫端取消於 SDK 邊界前後傳遞。SDK 資料只留在當次委派，無 cache、timer、背景工作或跨租戶狀態。
@@ -61,9 +61,20 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         this.deployment = deployment ?? throw new ArgumentNullException(nameof(deployment));
     }
 
-    /// <summary>守門後仍缺原單、F8、帳戶 CAS 與排程的同交易授權，不可將單列建置當成銀行送出權。</summary>
+    /// <summary>只允許排程讀回已有的到期請款與原對帳工作。缺首次授權、取消權限或排程契約都不得授予送出權。</summary>
     public Task<TrialClaimResult> ClaimAsync(LifecycleScope scope, TrialMaintenanceAction action, Guid? actorId,
-        DateTimeOffset nowUtc, CancellationToken cancellationToken) => Reject<TrialClaimResult>(scope, cancellationToken);
+        DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(WithPublishedContract(scope, sdk =>
+        {
+            if (action != TrialMaintenanceAction.Capture || actorId.HasValue || nowUtc.Offset != TimeSpan.Zero ||
+                nowUtc == default) throw new D365TrialLifecycleContractException();
+            var claim = ReadOriginalClaim(sdk, scope, scope.TenantId, cancellationToken)
+                ?? throw new D365TrialLifecycleContractException();
+            if (claim.Action != action) return new TrialClaimResult(TrialLifecycleOutcome.Conflict);
+            if (nowUtc < claim.Trial.TrialEndsAtUtc) return new TrialClaimResult(TrialLifecycleOutcome.NotDue);
+            ReadReconcileJob(sdk, claim, cancellationToken);
+            return new TrialClaimResult(TrialLifecycleOutcome.Processing, claim, MaySubmit: false);
+        }, cancellationToken, requireTrialJobs: true));
 
     /// <summary>依當前試用世代讀回原占用及商戶綁定。過期租約僅供對帳，不能作為重新送出授權。</summary>
     public Task<TrialMaintenanceClaim?> ReadPendingClaimAsync(LifecycleScope scope, Guid trialId,
@@ -207,7 +218,7 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
 
     /// <summary>在同一短效租約內驗證固定部署、組織、六表及兩類 Lookup 後執行委派，只回傳脫離 SDK 的純值。</summary>
     private T WithPublishedContract<T>(LifecycleScope scope, Func<IOrganizationService, T> operation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool requireTrialJobs = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!scope.IsValid || scope.OrganizationId != deployment.OrganizationId || deployment.Product != Product ||
@@ -222,14 +233,14 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
                 detail.OrganizationId != D365TenantApplicationAccountLookup.TestOrganizationId)
                 throw new InvalidOperationException("The G4-2 organization identity is invalid.");
 
-            RequirePublishedContract(service);
+            RequirePublishedContract(service, requireTrialJobs);
             cancellationToken.ThrowIfCancellationRequested();
             return operation(service);
         }, cancellationToken);
     }
 
     /// <summary>要求明確的非 AsIfPublished metadata、正式主鍵、Active keys 與每個 Lookup 雙端關聯身份。</summary>
-    internal static void RequirePublishedContract(IOrganizationService service)
+    internal static void RequirePublishedContract(IOrganizationService service, bool requireTrialJobs = false)
     {
         var account = ReadMetadata(service, "account");
         var claim = ReadMetadata(service, TrialClaim);
@@ -255,6 +266,7 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
             ("new_ak_gs2menuswap_operation", ["new_operationid", "new_tenantid"]));
         RequireSupportTable(job, TrialJob,
             ["new_generation", "new_jobkind", "new_tenantid", "new_trialid"]);
+        if (requireTrialJobs && !HasTrialJobs(job)) throw new D365TrialLifecycleContractException();
         RequireSupportTable(incident, LifecycleIncident, ["new_incidentkey", "new_tenantid"]);
 
         RequireLookupRelationship(claim, account, "new_tenantid");
@@ -372,7 +384,8 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
         bool validSpecificFields = logicalName == TrialJob
             ? HasActiveKey(metadata, "new_ak_gs2trialjob_jobkey", ["new_jobkey", "new_tenantid"]) &&
                 HasRequiredString(metadata, "new_jobkey", 100) &&
-                HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002, 100000003, 100000004]) &&
+                (HasRequiredChoice(metadata, "new_jobkind", [100000000, 100000001, 100000002, 100000003, 100000004]) ||
+                    HasTrialJobs(metadata)) &&
                 HasRequiredUserLocalDateTime(metadata, "new_dueon") &&
                 HasRequiredChoice(metadata, "new_jobstatus", [100000000, 100000001, 100000002, 100000003, 100000004])
             : HasRequiredString(metadata, "new_incidentkey", 128) &&
