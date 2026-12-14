@@ -9,7 +9,8 @@
  * 由替身記錄並在測例結束釋放。錯組織、非根 BU 主體、既有角色或權限深度漂移都需拒絕；新角色平台預設權限會被故障替身注入並驗證精確取代。
  * 故障注入與決定性斷言：注入第二個角色關聯已提交後拋出 FaultException，確認補償移除兩個主體關聯、
  * 單一 privilege 與本次新角色；另注入取消訊號與已存在同名角色，確認取消時仍完成回收、既有角色不被採用。
- * 固定失敗角色複本的補救測試另驗證全使用者關聯先盤點、僅移除指定執行者及三個精確角色識別。
+ * 固定失敗角色複本的補救測試另驗證全使用者關聯先盤點、僅移除指定執行者及四個精確角色識別。
+ * 角色關聯讀回測試分別注入 SDK 可能回傳的 Guid 與 EntityReference Lookup，確認兩者都維持主體／角色 ID 驗證。
  * 另注入權限替換的 Dataverse fault，確認原錯誤階段／request 診斷與有界本文投影可讀，且角色資料仍精確回滾。
  * 這些合成斷言不代表 D365 9.1 實機寫入已通過。
  */
@@ -41,6 +42,7 @@ public sealed class F12MinimalRoleGrantTests
     private static readonly Guid FailedRootBusinessUnit = new("f49a8529-c541-e611-babc-00155d006408");
     private static readonly Guid FailedSecondRole = new("65801270-590a-400d-bba3-625460c4b7be");
     private static readonly Guid FailedThirdRole = new("1b88d1f6-4a21-41a7-a801-e0bee094e87f");
+    private static readonly Guid FailedRecentRole = new("3df8cf1c-dcf9-4bdf-9af4-6d161a701d8f");
     private static readonly Guid SecondBusinessUnit = new("b74e970c-4f34-e711-80d6-00155d00640b");
     private static readonly Guid ThirdBusinessUnit = new("45c65cc2-b361-ea11-8113-00155d006601");
     private static readonly string[] ExpectedRoleColumns = ["roleid", "name", "businessunitid", "roletemplateid"];
@@ -64,6 +66,21 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Contains(grant.RoleId, service.UserRoles[Operator]);
         Assert.Empty(service.UserRoles[Denied]);
         Assert.Equal(0, service.WriteCallsToDenied);
+    }
+
+    /// <summary>驗證角色關聯查詢接受 Guid 與 EntityReference 兩種 SDK Lookup 投影，並仍只授權核定主體。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Apply_ReadsRoleAssignmentsFromGuidOrEntityReferenceLookups(bool useGuidLookups)
+    {
+        var service = new GrantService { AssignmentLookupsAreGuids = useGuidLookups };
+
+        var grant = F12MinimalRoleGrant.Apply(service, default);
+
+        Assert.Contains(grant.RoleId, service.UserRoles[Executor]);
+        Assert.Contains(grant.RoleId, service.UserRoles[Operator]);
+        Assert.Empty(service.UserRoles[Denied]);
     }
 
     /// <summary>新角色若帶有平台預設權限，必須只取代本次新角色的完整權限集合為 F12 Read。</summary>
@@ -118,7 +135,7 @@ public sealed class F12MinimalRoleGrantTests
 
         var removed = F12MinimalRoleGrant.RollbackFailedRoleCopies(service, CancellationToken.None);
 
-        Assert.Equal(new[] { FailedRootRole, FailedSecondRole, FailedThirdRole }.Order(), removed);
+        Assert.Equal(new[] { FailedRootRole, FailedSecondRole, FailedThirdRole, FailedRecentRole }.Order(), removed);
         Assert.Equal(FailedRootRole, service.DeletedRoleIds[0]);
         Assert.Empty(service.Roles);
         Assert.Empty(service.RolePrivileges);
@@ -301,6 +318,7 @@ public sealed class F12MinimalRoleGrantTests
         internal bool ConcurrentNamedRoleAfterCreate { get; init; }
         internal bool NewRoleHasDefaultPrivileges { get; init; }
         internal bool FailReplacePrivileges { get; init; }
+        internal bool AssignmentLookupsAreGuids { get; init; }
         internal bool ReplacePrivilegesCalled { get; private set; }
         internal CancellationTokenSource? CancellationToTrigger { get; init; }
         internal Dictionary<Guid, Entity> Roles { get; } = [];
@@ -333,7 +351,9 @@ public sealed class F12MinimalRoleGrantTests
             SeedFailedRole(FailedRootRole, FailedRootBusinessUnit);
             SeedFailedRole(FailedSecondRole, SecondBusinessUnit);
             SeedFailedRole(FailedThirdRole, ThirdBusinessUnit);
+            SeedFailedRole(FailedRecentRole, FailedRootBusinessUnit);
             UserRoles[Executor].Add(FailedRootRole);
+            UserRoles[Executor].Add(FailedRecentRole);
         }
 
         /// <summary>模擬組織、權限、角色權限及角色權限變更請求，拒絕任何未列明的 SDK 訊息。</summary>
@@ -551,7 +571,10 @@ public sealed class F12MinimalRoleGrantTests
             var userId = query.Criteria.Conditions.Single(condition => condition.AttributeName == "systemuserid")
                 .Values.Single() is Guid id ? id : throw new InvalidOperationException();
             return new EntityCollection(UserRoles[userId].Select(roleId => new Entity("systemuserroles")
-                { ["systemuserid"] = new EntityReference("systemuser", userId), ["roleid"] = new EntityReference("role", roleId) }).ToArray());
+            {
+                ["systemuserid"] = AssignmentLookupsAreGuids ? userId : new EntityReference("systemuser", userId),
+                ["roleid"] = AssignmentLookupsAreGuids ? roleId : new EntityReference("role", roleId)
+            }).ToArray());
         }
 
         /// <summary>建立只供失敗回收案例使用的既知角色複本與唯一 F12 權限。</summary>

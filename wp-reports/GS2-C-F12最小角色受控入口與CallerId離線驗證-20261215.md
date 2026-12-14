@@ -77,3 +77,17 @@
 驗證：部署專案完整串行 Release 4,468 通過、52 略過、0 失敗，略過未列通過。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-fault-diagnostic-final-20261215\tests_net10.0_20261215053244.trx`，SHA-256 `F264C50B6C18FD0C0E0C8645253CBC8AC2823EBD2516321BCEBD2FEA74A94FE4`。`tools/RepoQuality/check_file_documentation.py` 檢查 3,434 檔、0 失敗；三個修改 C# 檔為 UTF-8 無 BOM、CRLF、末尾 CRLF；`git diff --check` 通過。
 
 未連線或寫入 D365，未註冊或啟用父 Action。下一步先以受限 grant CLI 在新公告的 goodshepherd20 寫入窗口重試一次角色指派，依 receipt 的 operation/request/fault 診斷結果決定後續；每次失敗先唯讀對帳，不盲目重送。F12 父 Action 正式 runtime authority、註冊／回滾 CLI 與六項首次註冊證據仍未完成，功能維持 fail closed。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 05:41 Asia/Taipei (UTC+08:00)｜第三次 F12 角色窗口故障與收尾
+
+05:35 寫入窗口的 grant 回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-053500.json`，SHA-256 `9D11C14569B8E54FB1D3B604A006DB3C562A3E9AE9E34FDCB1D3D7DE5E86ECE7`，狀態為 `reconciliation-required`。失敗階段為 `assign-executor-readback`，request 為 `RetrieveMultiple`。執行期把 SDK `Guid` Lookup 值轉成 `EntityReference` 時發生 `InvalidCastException`，補償回滾也在同一讀取路徑失敗。
+
+05:38 唯讀清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-053800.json`，SHA-256 `01803135143933074613C0C1B1D9628DBA803512A52BD9F66D19CD98E543F419`，確認新角色 `3df8cf1c-dcf9-4bdf-9af4-6d161a701d8f`（`GS2 F12 最小測試讀取`）僅指派予執行者 `189ac788-bcf7-f111-8cd5-00155d007916`。操作者及拒絕者未取得該角色，拒絕者有效 F12 權限為零。角色殘留尚未回收，不得重試授權、執行 CallerId 驗證或註冊 Action。05:41 已公告窗口結束，F12 角色／帳號相關寫入保持暫停。
+
+下一步只做離線修正：`ReadUserRoleIds` 同時驗證並接受 Lookup 的 `Guid` 與 `EntityReference` 表示，為兩種形狀各加測試；再補只針對已確認 RoleId、名稱、BU 與唯一執行者關聯的精確回收及零殘留讀回。測試與安全入口通過後另公告清理窗口。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 05:47 Asia/Taipei (UTC+08:00)｜Lookup 型別修正與精確回收路徑驗證
+
+`ReadUserRoleIds` 現在對 `systemuserroles` 的 `systemuserid`／`roleid` 欄位接受有效 Guid 或符合預期 logical name 的 EntityReference，並保留主體相符、非空 ID、結果有界及無重複角色等拒絕條件。固定失敗角色清冊新增本次讀回的 RoleId `3df8cf1c-dcf9-4bdf-9af4-6d161a701d8f` 與根 BU `f49a8529-c541-e611-babc-00155d006408`；回收仍要求精確名稱、業務單位及執行者唯一指派核對，不以名稱廣泛搜尋刪除。
+
+共用安全測試入口 Release 定向執行 `F12MinimalRoleGrantTests` 18／18 通過、0 失敗、0 略過，TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-guid-lookup-cleanup-20261215\tests_net10.0_20261215054538.trx`，SHA-256 `9AC95CA40CBEA9A8802574BC568E4A71A6CA8B7770A8853C6BD0310235B4F694`。文件說明守門檢查 3,434 檔、0 失敗。這些結果為離線／合成 SDK 驗證；真實角色尚待新的 goodshepherd20 通知窗口精確回收與 Published 無殘留讀回。外部雙模型審查因供應商額度不足未完成。
