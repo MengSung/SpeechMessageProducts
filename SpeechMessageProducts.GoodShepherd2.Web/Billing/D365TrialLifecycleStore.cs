@@ -3,6 +3,7 @@
  * CR-A-015 八把鍵依 goodshepherd20 SDK 逐一讀回的原始欄序比對，不排序收到的鍵，也不忽略租戶欄。
  * 依 CR-A-015 驗換版雙鍵、排程雙鍵、租戶異常鍵及每個查閱欄的稽核，任一不符即拒絕。
  * 目的與定位：G4-2 D365 試用生命週期四個 Core port 的隔離候選，依 CR-A-015 僅限 goodshepherd20 測試組織。
+ * 已驗原單終態以同交易保存帳戶、占用、名額、原意圖及排程，僅新增後續意圖，不在交易內扣款或操作宮格。
  * 主要流程：每次呼叫先檢查呼叫端取消、固定產品及組織設定，再借用單次 SDK lease 驗證 WhoAmI 與組織唯一名稱；
  * 接著以 RetrieveAsIfPublished=false 取得六個生命週期實體與 Channel／MenuSet Lookup 目標的新鮮 metadata，
  * 核對試用世代欄、UserOwned／Audit／樂觀並行、Active alternate key，以及 Lookup 子端 ManyToOne 和目標端 OneToMany 的同一關聯身份。任一缺少或形狀不符即在業務列 I/O 前拒絕。
@@ -86,17 +87,20 @@ internal sealed partial class D365TrialLifecycleStore : ITrialMaintenanceStore, 
                 return current;
             }, cancellationToken, requireTrialJobs: true));
 
-    /// <summary>只有相同原操作能保留未知結果及續查，尚未核定的終態拒絕變更。</summary>
+    /// <summary>只保存與原占用一致的結果。晚到回覆沿原操作回傳終態，不改寫已完成工作。</summary>
     public Task<TrialLifecycleOutcome> RecordAsync(TrialMaintenanceClaim claim, TrialLifecycleOutcome outcome,
         TrialBankEvidence? evidence, DateTimeOffset? retainUntilUtc, CancellationToken cancellationToken) =>
         Task.FromResult(WithPublishedContract(claim.Trial.Scope, sdk =>
         {
-            if (outcome != TrialLifecycleOutcome.Unknown || retainUntilUtc.HasValue)
-                throw new D365TrialLifecycleContractException();
-            return RecordUnknown(sdk, claim, evidence, cancellationToken);
+            var rows = ReadOriginalClaim(sdk, claim.Trial.Scope, claim.Trial.TrialId, claim, out var saved, cancellationToken);
+            if (saved.HasValue) return saved.Value;
+            if (rows == null || rows.Value != claim) throw new D365TrialLifecycleContractException();
+            return outcome == TrialLifecycleOutcome.Unknown && !retainUntilUtc.HasValue
+                ? RecordUnknown(sdk, rows, evidence, cancellationToken)
+                : RecordTerminal(sdk, rows, outcome, evidence, retainUntilUtc, cancellationToken);
         }, cancellationToken, requireTrialJobs: true));
 
-    /// <summary>拒絕以不完整試用狀態映射回傳查無，且不讀取任何試用或教會資料列。</summary>
+    /// <summary>先驗同教會有效同工才讀保留快照，不授予恢復操作。</summary>
     public Task<TrialLifecycleSnapshot?> ReadAsync(LifecycleScope scope, Guid actorId,
         CancellationToken cancellationToken) => Task.FromResult(WithPublishedContract(scope,
             sdk => ReadRetainedSnapshot(sdk, scope, actorId, cancellationToken), cancellationToken));

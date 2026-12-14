@@ -1,7 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：G4-2 原試用維護的未知結果處理。不得把查詢逾時或銀行缺幣別變成拒絕、轉正或重新請款。
- * 主要流程：重讀同世代的原占用、名額、原意圖及對帳工作，五列逐一以版本防止被接手者覆寫。
+ * 主要流程：由呼叫端重讀同世代的原占用、名額、原意圖及對帳工作，五列逐一以版本防止被接手者覆寫。
  * 同筆交易保留已去敏的短代碼、延後原工作與建立唯一異常。重播不重置已處理通知，沒有可靠代碼不清空舊值。
  * 使用邊界與維護：只借外層單次 SDK 租約，原始文字及未核對資料不落檔，不跨租戶快取。取消或交易錯誤
  * 交外層排空釋放，不重送。合成 SDK 以逾時、異商戶與舊欄標驗證交易邊界，不代表實機讀回。
@@ -18,11 +18,11 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Billing;
 internal sealed partial class D365TrialLifecycleStore
 {
     /// <summary>拒絕接收其他商戶或操作的回應。使用讀取後的原列版本，任一衝突都由交易整體回滾。</summary>
-    private static TrialLifecycleOutcome RecordUnknown(IOrganizationService sdk, TrialMaintenanceClaim claim,
+    private static TrialLifecycleOutcome RecordUnknown(IOrganizationService sdk, TrialRows rows,
         TrialBankEvidence? evidence, CancellationToken ct)
     {
-        var rows = ReadOriginalClaim(sdk, claim.Trial.Scope, claim.Trial.TrialId, ct);
-        if (rows == null || rows.Value != claim || evidence != null &&
+        var claim = rows.Value;
+        if (evidence != null &&
             (!evidence.Authenticated || evidence.OrderNumber != claim.Trial.OriginalOrderNumber ||
              evidence.Action != claim.Action || evidence.PaymentProfileId != claim.Trial.PaymentProfileId))
             throw new D365TrialLifecycleContractException();

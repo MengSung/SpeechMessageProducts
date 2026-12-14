@@ -1,6 +1,7 @@
 /*
  * 檔案整體說明
  * 目的與定位：G4-2 試用維護排程的原占用讀取。只有固定測試部署中同一帳戶、名額及原試用意圖可以對帳。
+ * 保存結果時另以原占用主鍵、操作與欄標識別已提交終態，避免晚到的未知結果改寫原案。
  * 主要流程：依同租戶及世代查唯一占用，查無或已終結才回空值。尚待對帳時要求 CR-A-020 兩欄已發布且
  * 開啟稽核，重驗雙向名額及原單識別，最後重讀各列版本以拒絕組裝期間的競爭，不以目前商戶補歷史欄。
  * 使用邊界與維護：對外只回傳脫離 SDK 的不可變快照，交易用的四列只留在本次租約內，不發送、寫入或取得付款許可。借用外層當次組織租約，
@@ -28,8 +29,14 @@ internal sealed partial class D365TrialLifecycleStore
 
     /// <summary>帳戶識別拒絕跨教會。只按當前世代定位，未完成原始綁定的歷史單拒絕交付銀行查詢。</summary>
     private static TrialRows? ReadOriginalClaim(IOrganizationService sdk, LifecycleScope scope,
-        Guid trialId, CancellationToken ct)
+        Guid trialId, CancellationToken ct) =>
+        ReadOriginalClaim(sdk, scope, trialId, null, out _, ct);
+
+    /// <summary>只有處理同一原占用的回覆能取得已保存的終態。對帳與一般讀取一律不再交出已完成的占用。</summary>
+    private static TrialRows? ReadOriginalClaim(IOrganizationService sdk, LifecycleScope scope,
+        Guid trialId, TrialMaintenanceClaim? expected, out TrialLifecycleOutcome? terminal, CancellationToken ct)
     {
+        terminal = null;
         if (trialId != scope.TenantId) throw new D365TrialLifecycleContractException();
         var account = sdk.Retrieve("account", trialId, new ColumnSet("new_product", "new_istenant", "new_istesttenant",
             "statecode", TrialGeneration, "new_lifecyclestatus", "new_channelslot", "new_trialenddate", "versionnumber"));
@@ -59,7 +66,19 @@ internal sealed partial class D365TrialLifecycleStore
             operation == Guid.Empty || !MatchesOperation(claim, trialId, version, operation))
             throw new D365TrialLifecycleContractException();
         var status = claim.GetAttributeValue<OptionSetValue>("new_claimstatus")?.Value;
-        if (status is 100000002 or 100000003 or 100000004) return null;
+        if (status is 100000002 or 100000003 or 100000004)
+        {
+            if (expected != null && status != 100000004 && expected.Trial.Scope == scope &&
+                expected.Generation == generation && expected.Trial.Generation == generation &&
+                expected.ClaimId == claim.Id && expected.OperationId == operation &&
+                expected.Fence == ReadPositiveVersion(claim.GetAttributeValue<string>("new_fence")) &&
+                expected.LeaseExpiresAtUtc == ReadUtcInstant(claim, "new_leaseexpireson") &&
+                expected.Action is TrialMaintenanceAction.Capture or TrialMaintenanceAction.Cancel &&
+                claim.GetAttributeValue<OptionSetValue>("new_action")?.Value ==
+                    (expected.Action == TrialMaintenanceAction.Capture ? 100000000 : 100000001))
+                terminal = status == 100000002 ? TrialLifecycleOutcome.Applied : TrialLifecycleOutcome.Rejected;
+            return null;
+        }
         if (status is not (Claimed or 100000001) || claim.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value != 100000002 ||
             account.GetAttributeValue<EntityReference>("new_channelslot") is not { LogicalName: "new_channelslot" } link ||

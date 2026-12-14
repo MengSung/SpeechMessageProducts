@@ -1,5 +1,6 @@
 /*
  * 檔案整體說明
+ * 另核對原單終態、欠費及後續工作在同一交易，注入矛盾證據及晚到未知以保護已提交結果。
  * 目的與定位：G4-2 原試用待查占用的正式讀取邊界。測試以合成 SDK 回覆代表已發布與尚未發布的原商戶欄。
  * 另驗原單對帳占用與排程須同交易建立，舊版本或異命令不可再度送出。
  * 未知結果驗證五列 CAS 與異常同交易，模擬提交衝突後必須歸還租約且不自行重試。
@@ -254,4 +255,75 @@ public sealed partial class D365TrialLifecycleStoreTests
         Assert.Equal(1, scenario.LeaseDisposals);
     }
 
+
+    /// <summary>嚴格 SDK 只接受一筆五列條件更新與必要工作。命令、金額、幣別、拒絕碼不符時不得寫入。</summary>
+    [Theory]
+    [InlineData("capture")]
+    [InlineData("cancel")]
+    [InlineData("capture-rejected")]
+    [InlineData("cancel-rejected")]
+    [InlineData("missing-currency")]
+    [InlineData("foreign-order")]
+    [InlineData("unknown-code")]
+    [InlineData("contradiction")]
+    [InlineData("amount")]
+    [InlineData("timeout")]
+    [InlineData("late")]
+    [InlineData("late-rejected")]
+    public async Task MaintenanceTerminal_OnlyCommitsConfirmedOriginal(string variant)
+    {
+        bool cancel = variant.StartsWith("cancel", StringComparison.Ordinal);
+        bool rejected = variant.EndsWith("rejected", StringComparison.Ordinal) || variant == "unknown-code";
+        var (scenario, row, profile, _, order, _) = PendingFixture(cancel ? "cancel" : "capture");
+        var claim = Assert.IsType<TrialMaintenanceClaim>(await scenario.Store.ReadPendingClaimAsync(Scope, Scope.TenantId, default));
+        var evidence = new TrialBankEvidence(true, variant == "foreign-order" ? "other" : order.ToString("N"),
+            claim.Action, variant == "amount" ? 2 : 1, rejected || variant == "missing-currency" ? null : "TWD",
+            rejected ? TrialBankState.ExplicitlyRejected : cancel ? TrialBankState.Cancelled : TrialBankState.Captured,
+            rejected, rejected ? "F" : cancel || variant == "contradiction" ? "1C351" : "1C400",
+            rejected ? variant == "unknown-code" ? "X" : "E0602" : null) { PaymentProfileId = profile };
+        var outcome = rejected ? TrialLifecycleOutcome.Rejected : TrialLifecycleOutcome.Applied;
+        DateTimeOffset? until = cancel && !rejected ? DateTimeOffset.UtcNow.AddDays(30) : null;
+        var writes = 0;
+        scenario.Sdk.Setup(x => x.Execute(It.IsAny<ExecuteTransactionRequest>())).Returns((OrganizationRequest raw) =>
+        {
+            writes++;
+            var tx = Assert.IsType<ExecuteTransactionRequest>(raw);
+            var updates = tx.Requests.OfType<UpdateRequest>().ToArray();
+            Assert.Equal(5, updates.Length);
+            Assert.All(updates, u => Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, u.ConcurrencyBehavior));
+            Assert.Equal("101,102,104,103,105", string.Join(",", updates.Select(u => u.Target.RowVersion)));
+            if (cancel && rejected) Assert.False(updates[0].Target.Contains("new_lifecyclestatus"));
+            else Assert.Equal(rejected ? 100000007 : cancel ? 100000005 : 100000003,
+                updates[0].Target.GetAttributeValue<OptionSetValue>("new_lifecyclestatus").Value);
+            Assert.Equal(until?.UtcDateTime, updates[0].Target.GetAttributeValue<DateTime?>("new_reserveuntil"));
+            Assert.Equal(rejected ? 100000003 : 100000002, updates[3].Target.GetAttributeValue<OptionSetValue>("new_claimstatus").Value);
+            Assert.Equal(100000002, updates[4].Target.GetAttributeValue<OptionSetValue>("new_jobstatus").Value);
+            var jobs = tx.Requests.OfType<CreateRequest>().Select(x => x.Target).ToArray();
+            Assert.Equal(rejected ? 0 : cancel ? 1 : 2, jobs.Length);
+            Assert.Equal(rejected ? "" : cancel ? "100000007" : "100000008,100000009",
+                string.Join(",", jobs.Select(j => j.GetAttributeValue<OptionSetValue>("new_jobkind").Value)));
+            Assert.All(jobs, j =>
+            {
+                Assert.Equal("new_gs2trialjob", j.LogicalName);
+                Assert.Equal(claim.OperationId.ToString("D"), j["new_operationid"]);
+                Assert.Equal(Scope.TenantId, j.GetAttributeValue<EntityReference>("new_tenantid").Id);
+                Assert.Equal("0000000000000000007", j["new_generation"]);
+                if (until.HasValue) Assert.Equal(until.Value.UtcDateTime, j["new_dueon"]);
+            });
+            if (variant == "timeout") throw new TimeoutException("合成回覆遺失");
+            return new ExecuteTransactionResponse();
+        });
+        Task<TrialLifecycleOutcome> Record() => scenario.Store.RecordAsync(claim, outcome, evidence, until, default);
+        if (variant.StartsWith("late", StringComparison.Ordinal))
+        {
+            row["new_claimstatus"] = new OptionSetValue(rejected ? 100000003 : 100000002);
+            Assert.Equal(outcome, await scenario.Store.RecordAsync(claim, TrialLifecycleOutcome.Unknown, null, null, default));
+        }
+        else if (variant == "timeout") await Assert.ThrowsAsync<TimeoutException>(Record);
+        else if (variant is "capture" or "cancel" or "capture-rejected" or "cancel-rejected")
+            Assert.Equal(outcome, await Record());
+        else await Assert.ThrowsAsync<D365TrialLifecycleContractException>(Record);
+        Assert.Equal(variant is "capture" or "cancel" or "capture-rejected" or "cancel-rejected" or "timeout" ? 1 : 0, writes);
+        Assert.Equal(2, scenario.LeaseDisposals);
+    }
 }
