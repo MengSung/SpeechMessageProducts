@@ -108,6 +108,21 @@ public sealed class D365QuotaLedgerTests
         Assert.Equal(0, scenario.OutboxReads);
     }
 
+    /// <summary>實際跨越 5000 列 SDK 頁界仍完整讀取，超過可用額度時不建立任何帳目。</summary>
+    [Fact]
+    public async Task ReserveAsync_MonthLedgerPaginationReadsEveryPageBeforeBlocking()
+    {
+        var scenario = new Scenario();
+        scenario.SeedReservations(5001);
+
+        var result = await scenario.Ledger.ReserveAsync(scenario.Debit(units: 1), CancellationToken.None);
+
+        Assert.Equal(QuotaReservationStatus.Blocked, result.Status);
+        Assert.Equal(0, scenario.TransactionAttempts);
+        Assert.Equal(5001, scenario.Entries.Count);
+        Assert.Equal(2, scenario.LedgerPages);
+    }
+
     /// <summary>相同 F5 EventKey 與 retry key 再次預扣只讀回原列，不建立第二筆預扣。</summary>
     [Fact]
     public async Task ReserveAsync_SameEventReplay_ReturnsOriginalReservation()
@@ -206,6 +221,7 @@ public sealed class D365QuotaLedgerTests
         internal int TransactionAttempts { get; private set; }
         /// <summary>通過月 RowVersion CAS 並整筆套用的交易數。</summary>
         internal int TransactionCommits { get; private set; }
+        internal int LedgerPages { get; private set; }
         /// <summary>透過 production adapter 建立的 F5 quota ledger。</summary>
         internal D365QuotaLedger Ledger { get; }
 
@@ -225,6 +241,29 @@ public sealed class D365QuotaLedgerTests
             ConfigureSdk(missingEntity, monthReadBarrier, reverseLedgerEventKey);
             Ledger = new D365QuotaLedger(sdk.Object, D365TenantApplicationAccountLookup.TestOrganizationId,
                 new FixedTimeProvider(Now));
+        }
+
+        /// <summary>預置超過單頁的合法預扣，證明分頁彙總不會漏掉保留額度。</summary>
+        internal void SeedReservations(int count)
+        {
+            for (var index = 0; index < count; index++)
+            {
+                var id = Guid.NewGuid();
+                var row = new Entity("new_quotaledger", id)
+                {
+                    ["new_tenantid"] = new EntityReference("account", tenantId),
+                    ["new_monthkey"] = MonthKey,
+                    ["new_entrytype"] = new OptionSetValue(100000000),
+                    ["new_points"] = 1,
+                    ["new_retrykey"] = Guid.NewGuid().ToString("D"),
+                    ["new_eventkey"] = Guid.NewGuid().ToString("N"),
+                    ["new_operationhash"] = new string('a', 64),
+                    ["new_channelid"] = new EntityReference("new_linechannel", channelId),
+                    ["new_category"] = new OptionSetValue(100000000)
+                };
+                row.RowVersion = "1";
+                Entries.Add(id, row);
+            }
         }
 
         /// <summary>產生不同事件的有效 F5 對帳輸入，重播案例保留同一 record instance 及 key。</summary>
@@ -319,6 +358,13 @@ public sealed class D365QuotaLedgerTests
         /// <summary>依正式 QueryExpression 條件回傳有界合成列，月讀取可同步等待兩個 competing caller。</summary>
         private EntityCollection RetrieveMultiple(QueryExpression query, Barrier? monthReadBarrier)
         {
+            // 模擬 9.1 的查詢限制，舊版 TopCount=20001 必須在額度異動前被攔截。
+            if (query.EntityName == "new_quotaledger" && query.Criteria.Conditions.Any(c => c.AttributeName == "new_monthkey"))
+            {
+                Assert.Null(query.TopCount);
+                Assert.InRange(query.PageInfo.Count, 1, 5000);
+                Assert.Equal("new_quotaledgerid", Assert.Single(query.Orders).AttributeName);
+            }
             BusinessReads++;
             if (query.EntityName == "new_quotaoutbox") OutboxReads++;
             IEnumerable<Entity> rows = query.EntityName switch
@@ -333,7 +379,17 @@ public sealed class D365QuotaLedgerTests
             if (query.EntityName == "new_quotamonth" && monthReadBarrier is not null &&
                 !monthReadBarrier.SignalAndWait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("競爭月額度讀取未能同步。");
-            return new EntityCollection(rows.Select(Clone).ToList());
+            var materialized = rows.Select(Clone).ToList();
+            if (query.EntityName == "new_quotaledger" && query.Criteria.Conditions.Any(c => c.AttributeName == "new_monthkey"))
+            {
+                LedgerPages++;
+                materialized = materialized.OrderBy(row => row.Id).ToList();
+                int pageNumber = query.PageInfo.PageNumber;
+                var page = materialized.Skip((pageNumber - 1) * query.PageInfo.Count).Take(query.PageInfo.Count).ToList();
+                bool more = pageNumber * query.PageInfo.Count < materialized.Count;
+                return new EntityCollection(page) { MoreRecords = more, PagingCookie = more ? $"page-{pageNumber}" : null };
+            }
+            return new EntityCollection(materialized);
         }
 
         /// <summary>回傳固定產品及 Channel 的可服務 F3 列。</summary>

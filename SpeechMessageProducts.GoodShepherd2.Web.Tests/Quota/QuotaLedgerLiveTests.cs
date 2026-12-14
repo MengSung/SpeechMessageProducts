@@ -4,11 +4,11 @@ D365 協作鎖由安全入口建立及回收，本案例僅唯讀借用線 A 當
 目的與定位：驗收 G4-3 正式 D365 quota ledger adapter 在 goodshepherd20 測試教會的自有資料端寫入、原鍵讀回與精確清理。
 主要流程：先讀取核定 g201 F12 清冊並持有 G4-3 測試環境鎖，再驗證固定組織、測試教會唯一有效 Channel 配發及本月已發布月額度；
 以正式 D365QuotaLedgerFactory 建立一筆單點數預扣，同一事件重播並核對仍是原列，最後以原事件鍵讀回列、RowVersion CAS 刪除並驗證零殘留。
-適用範圍與不變條件：只連 goodshepherd20，只寫 new_quotamonth 的單調 fence 與本案例自有 new_quotaledger 預扣列；不呼叫 F4、F5、LINE 或銀行，
-不建立或清理其他工作包資料。缺少月額度、Channel 配發或已發布 schema 時，正式 adapter 在建立列之前拒絕或回傳未就緒。
+適用範圍與不變條件：只連 goodshepherd20，只寫本輪建立的 new_quotamonth 或既有列的單調 fence 與本案例自有 new_quotaledger 預扣列；不呼叫 F4、F5、LINE 或銀行，
+不建立或清理其他工作包資料。月額度不存在時先以本輪 GUID 建立並讀回，清理帳本後核對標記、版本與無其他預扣才清除此列。缺少 Channel 配發或已發布 schema 時，正式 adapter 在建立列之前拒絕或回傳未就緒。
 使用邊界與維護：測試使用 D365 部署憑據的啟動快照與短期 SDK lease，不輸出憑據或教會識別；測試列以新產生的事件雜湊和 retry GUID 限定。
 失敗處理與清理：即使 Reserve 回覆遺失，finally 仍以本次唯一事件鍵讀取最多兩列，只有欄位、教會、事件、retry、類型及版本全部吻合才按 RowVersion 刪除，並再次讀回零列；
-月額度 fence 僅單調前進，不回退，以免破壞其他程序的併發控制。資源順序為釋放 SDK lease、Host provider、組態及測試鎖。
+既有月額度 fence 僅單調前進，不回退，以免破壞其他程序的併發控制。資源順序為釋放 SDK lease、Host provider、組態及測試鎖。
 驗證方式：必須透過安全測試入口以 Category=LiveGS2、WP=G4-3 執行；離線 D365QuotaLedgerTests 不替代本實機回執。
 */
 using System.Globalization;
@@ -48,16 +48,7 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
     {
         string common = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         using var resourceLock = G1ApplicationLiveLock.OpenD365("G4-3");
-        using var handoff = File.OpenRead(Path.Combine(common, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json"));
-        Assert.InRange(handoff.Length, 1, 16384);
-        using var document = JsonDocument.Parse(handoff);
-        var manifest = document.RootElement;
-        Assert.True(manifest.GetProperty("organization").GetString() == "goodshepherd20" &&
-            manifest.GetProperty("product").GetString() == Product &&
-            manifest.GetProperty("code").GetString() == "g201" &&
-            manifest.GetProperty("creationOutcome").GetString() == "confirmed");
-        Guid tenantId = Assert.Single(manifest.GetProperty("records").EnumerateArray(),
-            record => record.GetProperty("entity").GetString() == "account").GetProperty("id").GetGuid();
+        Guid tenantId = ReadTenant(common);
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var configuration = ApplicationD365LiveTests.OpenConnectionConfiguration();
@@ -72,6 +63,8 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
         QuotaDebit? debit = null;
         bool writeAttempted = false;
         Guid reservationId = Guid.Empty;
+        Guid ownedMonth = Guid.Empty;
+        string monthKey = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
         try
         {
@@ -82,7 +75,10 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
                     VerifyOrganization(lease.Service);
                     VerifyTestTenant(lease.Service, tenantId);
                     (channelId, channelKey) = ResolveUniqueChannel(lease.Service, tenantId);
-                    VerifyCurrentMonthExists(lease.Service, tenantId);
+                    var schema = D365QuotaSchemaCapability.Read(lease.Service, OrganizationId);
+                    Assert.True(schema.LedgerReady, string.Join(",", schema.LedgerBlockers));
+                    EnsureMonth(lease.Service, tenantId, monthKey, ref ownedMonth);
+                    output.WriteLine($"monthCreated={ownedMonth != Guid.Empty} marker={ownedMonth:D}");
 
                     debit = new QuotaDebit(OrganizationId, Product, tenantId, channelKey, retryId,
                         eventKey, operationHash, MessageCategory.Operational, 1);
@@ -115,11 +111,32 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
         {
             if (writeAttempted && debit is not null)
                 CleanupOwnedReservation(manager, debit, channelId, reservationId);
+            if (ownedMonth != Guid.Empty)
+            {
+                CleanupMonth(manager, tenantId, monthKey, ownedMonth);
+                output.WriteLine("ownedMonthRemaining=0");
+            }
+            output.WriteLine("ownedReservationRemaining=0");
         }
     }
 
+    /// <summary>從固定交接讀取唯一測試教會主鍵，呼叫者仍須以當次組織與測試旗標確認。</summary>
+    internal static Guid ReadTenant(string common)
+    {
+        using var handoff = File.OpenRead(Path.Combine(common, "evidence", "gs2", "G1-7", "cx008-g201-handoff", "g201.json"));
+        Assert.InRange(handoff.Length, 1, 16384);
+        using var document = JsonDocument.Parse(handoff);
+        var manifest = document.RootElement;
+        Assert.True(manifest.GetProperty("organization").GetString() == "goodshepherd20" &&
+            manifest.GetProperty("product").GetString() == Product &&
+            manifest.GetProperty("code").GetString() == "g201" &&
+            manifest.GetProperty("creationOutcome").GetString() == "confirmed");
+        return Assert.Single(manifest.GetProperty("records").EnumerateArray(),
+            record => record.GetProperty("entity").GetString() == "account").GetProperty("id").GetGuid();
+    }
+
     /// <summary>確認每次 SDK 呼叫都連到核定 goodshepherd20 唯一組織。</summary>
-    private static void VerifyOrganization(IOrganizationService service)
+    internal static void VerifyOrganization(IOrganizationService service)
     {
         if (service.Execute(new RetrieveCurrentOrganizationRequest()) is not RetrieveCurrentOrganizationResponse response ||
             response.Detail is not { UniqueName: "goodshepherd20" } detail || detail.OrganizationId != OrganizationId)
@@ -127,7 +144,7 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>用 g201 清冊原主鍵讀回並確認有效測試教會旗標。</summary>
-    private static void VerifyTestTenant(IOrganizationService service, Guid tenantId)
+    internal static void VerifyTestTenant(IOrganizationService service, Guid tenantId)
     {
         var tenant = service.Retrieve("account", tenantId,
             new ColumnSet("new_product", "new_istenant", "new_istesttenant", "statecode"));
@@ -173,11 +190,9 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
         return selected;
     }
 
-    /// <summary>確認本月存在唯一有效額度列，避免以無額度結果誤報資料端已寫入。</summary>
-    private static void VerifyCurrentMonthExists(IOrganizationService service, Guid tenantId)
+    /// <summary>僅在月鍵查無資料時建立最低測試額度。先保存主鍵，讓回覆遺失仍能依原鍵清理。</summary>
+    private static void EnsureMonth(IOrganizationService service, Guid tenantId, string monthKey, ref Guid owned)
     {
-        var taipei = TimeZoneInfo.FindSystemTimeZoneById("Taipei Standard Time");
-        string monthKey = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, taipei).ToString("yyyy-MM", CultureInfo.InvariantCulture);
         var query = new QueryExpression("new_quotamonth")
         {
             ColumnSet = new ColumnSet("new_quotamonthid", "new_tenantid", "new_monthkey", "new_allowance", "new_quotastatus", "new_fence", "versionnumber"),
@@ -186,12 +201,69 @@ public sealed class QuotaLedgerLiveTests(ITestOutputHelper output)
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenantId);
         query.Criteria.AddCondition("new_monthkey", ConditionOperator.Equal, monthKey);
         var rows = service.RetrieveMultiple(query).Entities;
+        if (rows.Count == 0)
+        {
+            owned = Guid.NewGuid();
+            var row = new Entity("new_quotamonth", owned)
+            {
+                ["new_name"] = $"GS2-A-{owned:N}", ["new_tenantid"] = new EntityReference("account", tenantId),
+                ["new_monthkey"] = monthKey, ["new_allowance"] = 1,
+                ["new_quotastatus"] = new OptionSetValue(100000000), ["new_fence"] = "0000000000000000001"
+            };
+            Assert.Equal(owned, service.Create(row));
+            rows = service.RetrieveMultiple(query).Entities;
+            Assert.Equal(owned, Assert.Single(rows).Id);
+        }
         if (rows.Count != 1 || rows[0].Id == Guid.Empty ||
             rows[0].GetAttributeValue<EntityReference>("new_tenantid")?.Id != tenantId ||
             rows[0].GetAttributeValue<string>("new_monthkey") != monthKey ||
             rows[0].GetAttributeValue<int?>("new_allowance") is null ||
             string.IsNullOrWhiteSpace(rows[0].RowVersion))
             throw new InvalidOperationException("G4-3 LiveGS2 requires one current-month quota row with a RowVersion.");
+    }
+
+    /// <summary>獨立租約處理不確定結果。若月列已被其他工作推進或仍有帳本，拒絕刪除以保留外部資料。</summary>
+    private static void CleanupMonth(IDataverseConnectionManager manager, Guid tenant, string month, Guid id)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var lease = manager.Acquire(timeout.Token);
+        try
+        {
+            var service = lease.Service;
+            VerifyOrganization(service);
+            VerifyTestTenant(service, tenant);
+            var query = new QueryExpression("new_quotamonth")
+            {
+                ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_monthkey", "new_allowance", "new_quotastatus", "new_fence", "versionnumber"),
+                TopCount = 2
+            };
+            query.Criteria.AddCondition("new_quotamonthid", ConditionOperator.Equal, id);
+            var row = service.RetrieveMultiple(query).Entities.SingleOrDefault();
+            if (row is null) return;
+            Assert.Equal(id, row.Id);
+            Assert.Equal($"GS2-A-{id:N}", row.GetAttributeValue<string>("new_name"));
+            Assert.Equal(tenant, row.GetAttributeValue<EntityReference>("new_tenantid").Id);
+            Assert.Equal(month, row.GetAttributeValue<string>("new_monthkey"));
+            Assert.Equal(1, row.GetAttributeValue<int>("new_allowance"));
+            Assert.Equal(100000000, row.GetAttributeValue<OptionSetValue>("new_quotastatus").Value);
+            Assert.True(row.GetAttributeValue<string>("new_fence") is "0000000000000000001" or "0000000000000000002");
+            Assert.False(string.IsNullOrEmpty(row.RowVersion));
+            var ledger = new QueryExpression("new_quotaledger") { TopCount = 1 };
+            ledger.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenant);
+            ledger.Criteria.AddCondition("new_monthkey", ConditionOperator.Equal, month);
+            Assert.Empty(service.RetrieveMultiple(ledger).Entities);
+            service.Execute(new DeleteRequest
+            {
+                Target = new EntityReference(row.LogicalName, id) { RowVersion = row.RowVersion },
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+            Assert.Empty(service.RetrieveMultiple(query).Entities);
+        }
+        catch
+        {
+            lease.MarkFaulted();
+            throw;
+        }
     }
 
     /// <summary>只有本案例全部固定識別均相符時，才依原列 RowVersion 刪除並驗證事件鍵歸零。</summary>

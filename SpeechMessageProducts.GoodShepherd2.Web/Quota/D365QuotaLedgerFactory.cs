@@ -3,6 +3,7 @@
 目的與定位：G4-3 固定 goodshepherd20 測試組織的 Dataverse 額度帳本 adapter，實作 F5 預扣、結算、退還與單教會餘額事實讀取。
 主要流程：每次借用 F5 已持有的 IOrganizationService，先驗 WhoAmI，再讀 Published metadata、測試教會、Channel 配發、月額度與帳本；
 Reserve 以月額度 RowVersion fence 和唯一帳本列同交易預扣，Settle 以同一 fence 同交易保存接受數、退還數及 70／90 門檻 outbox。
+月帳本依主鍵排序，每頁至多五千列、最多四頁，任一分頁缺失或重複即拒絕結算。
 使用邊界與維護：factory 不擁有或釋放 SDK、租約、F3 憑證或 LINE 傳輸；adapter 僅在單次 F5 操作 scope 存活，所有同步 SDK 呼叫返回後才把控制權交還外層。缺欄、型別、RequiredLevel、Owner、Audit、Concurrency 或 Active key 不符時，在業務列讀寫前拒絕。未知提交不自行重送，由下一個 F5 操作沿原事件鍵讀回。門檻 outbox 僅建立待送列，本檔不發送 LINE。
 能力界線與驗證：月額度／帳本與 70／90 outbox 分別依 CR-A-017 暫定 shape 做 fail-closed gate；Published 帳本路徑可獨立使用，outbox 未完整讀回時則拒絕會跨越通知門檻的結算，不查詢或建立 outbox。ReadChurchBalanceFactsAsync 需同世代 DataBindingId 與共同截止點的 owner，目前沒有已 Published 權威來源，故明確拒絕，不以 organization id 假裝來源版次。合成 SDK 測試只證明離線映射與原子交易，不代表 D365 或 LINE 實機已驗收。
 輸入與輸出：工廠只接受固定組織 GUID 與 F5 當次借入的 IOrganizationService；回傳 IQuotaLedger 供同一推播操作 scope 使用，非同步方法回傳純值結果。ReadChurchBalanceFactsAsync 因缺乏共同版本 authority 會明確失敗，不產出看似完整的零餘額。
@@ -137,8 +138,9 @@ internal static class D365QuotaSchemaCapability
         if (metadata is null || metadata.LogicalName != logicalName || metadata.PrimaryIdAttribute != primaryId ||
             metadata.PrimaryNameAttribute != "new_name" || metadata.OwnershipType != ownership ||
             metadata.IsAuditEnabled?.Value != true || metadata.IsOptimisticConcurrencyEnabled != true ||
-            Field(metadata, primaryId) is not UniqueIdentifierAttributeMetadata)
-            blockers.Add($"{logicalName} Primary ID／Name、Owner、Audit 或 concurrency 不符");
+            // 9.1 的系統主鍵可能以基底 AttributeMetadata 回傳，依 SDK 型別碼核對，不能把自訂 GUID 字串當成主鍵。
+            Field(metadata, primaryId)?.AttributeType != AttributeTypeCode.Uniqueidentifier)
+            blockers.Add($"{logicalName} 主鍵 {metadata?.PrimaryIdAttribute}/{(metadata is null ? null : Field(metadata, primaryId)?.AttributeType)}、名稱 {metadata?.PrimaryNameAttribute}、擁有權 {metadata?.OwnershipType}、稽核 {metadata?.IsAuditEnabled?.Value} 或並行 {metadata?.IsOptimisticConcurrencyEnabled} 不符");
     }
 
     /// <summary>精確核對非空字串型別、長度及應用程式必填程度。</summary>
@@ -480,14 +482,30 @@ internal sealed class D365QuotaLedger(IOrganizationService service, Guid organiz
 
     private List<Entity> ReadMonthLedger(Guid tenantId, string monthKey, CancellationToken ct)
     {
-        var query = new QueryExpression(LedgerTable) { ColumnSet = LedgerColumns, TopCount = MaximumLedgerRows + 1 };
+        const int size = 5000;
+        var query = new QueryExpression(LedgerTable) { ColumnSet = LedgerColumns, PageInfo = new PagingInfo { Count = size, PageNumber = 1 } };
+        query.AddOrder("new_quotaledgerid", OrderType.Ascending);
         query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenantId);
         query.Criteria.AddCondition("new_monthkey", ConditionOperator.Equal, monthKey);
-        var rows = service.RetrieveMultiple(query).Entities;
-        ct.ThrowIfCancellationRequested();
-        if (rows is null || rows.Count > MaximumLedgerRows)
-            throw new InvalidOperationException("月額度帳本列數超過有界讀取上限。");
-        return rows.ToList();
+        var rows = new List<Entity>();
+        var ids = new HashSet<Guid>();
+        // 月列版本在寫入交易時再次比對。頁面游標及已讀主鍵僅供這次操作，不跨教會重用。
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var page = service.RetrieveMultiple(query);
+            ct.ThrowIfCancellationRequested();
+            if (page.Entities.Count > size || rows.Count + page.Entities.Count > MaximumLedgerRows ||
+                page.Entities.Any(row => row.Id == Guid.Empty || !ids.Add(row.Id)))
+                throw new InvalidOperationException("月額度帳本超出容量或主鍵重複。");
+            rows.AddRange(page.Entities);
+            if (!page.MoreRecords) return rows;
+            if (query.PageInfo.PageNumber >= MaximumLedgerRows / size || page.Entities.Count == 0 ||
+                string.IsNullOrEmpty(page.PagingCookie) || query.PageInfo.PagingCookie == page.PagingCookie)
+                throw new InvalidOperationException("月額度帳本超出分頁上限或游標異常。");
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
     }
 
     private List<Entity> ReadThresholdOutbox(Guid tenantId, Guid monthId, CancellationToken ct)
