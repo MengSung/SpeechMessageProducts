@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-004",
+  "workPackage": "G1-7",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "contact",
+      "displayName": "會友",
+      "pluralName": "會友",
+      "isNew": false,
+      "ownershipType": "UserOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "fullname",
+      "fields": [
+        {
+          "logicalName": "new_gs2blessingenabled",
+          "displayName": "個人祝福偏好",
+          "type": "choice",
+          "phase": 12,
+          "required": false,
+          "options": [
+            {
+              "value": 100000000,
+              "label": "停用"
+            },
+            {
+              "value": 100000001,
+              "label": "啟用"
+            }
+          ]
+        }
+      ],
+      "keys": []
+    }
+  ]
+}

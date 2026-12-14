@@ -6,7 +6,8 @@
  * AddOptionValue只接受第四正式值及核定label，供新測試驗兩次冪等及既有label不變。
  * 具體斷言：四key、四日期及兩加密欄的SDK參數精確；定向publish一次，第二輪重新plan/apply完全零寫入且元件齊全。
  * 查閱欄依清冊分辨必填與選填，模擬新表及既有表新增選填Lookup、發布稽核遺失、選項RequiredLevel漂移與錯單，驗證補開只作用於本輪有原始CreateLookup證據的欄位。
- * 合批補開重驗原始建立計畫與歷史欄位身分，注入錯誤來源和 ID，檢查只寫稽核且重跑不發布或重寫。
+ * 變更單新欄位稽核補開重驗原始建立計畫與歷史欄位身分，涵蓋Lookup及String等SDK型別，注入錯誤來源和ID，檢查UpdateAttribute只含欄位身份與IsAuditEnabled。
+ * 另以核定的 G4/G5 檢視清冊驗 G2/G4 唯讀重驗範圍與寫入隔離。
  * 故障注入：plan竄改、舊證據同名、SDK原故障與未發布結構差異；失敗不覆寫before、不還原checkpoint、不刪既有元件。
  * 生命週期：Fixture擁有唯一Guid暫存目錄與合成Store；產品借用SDK，所有stream關閉後fixture才刪目錄。沒有真連線、credential或LINE。
  * Store以SDK實際請求建立下一次metadata回應，不從planner複製預期結果；SDK readonly屬性只在測試回應建構時設定。
@@ -15,7 +16,7 @@
  * 不放寬欄位、範圍、排序或分頁，其他QueryExpression與metadata白名單保持原契約。
  * 完整單表讀取以DataContract往返深複製，保留實際新增欄／鍵及雙端關聯；缺省空關聯／權限集合明列為空，
  * 避免用缺少RetrieveEntity或不完整替身遮蔽發布護欄。所有候選僅屬本案，不持有外部資源。
- * 共用變更單另驗新表和雙端查閱的增量、索引 Pending、重算計畫及以已發布欄位核對同輪新查閱稽核，拒絕跨單及回讀失敗。
+ * 共用變更單另驗新表和雙端查閱的增量、索引 Pending、重算計畫及以已發布欄位核對同輪新增欄位稽核，拒絕跨單及回讀失敗。
  * 部分失敗後用原始計畫另開唯讀驗證，要求新回執逐項區分缺失和已發布，確認零額外寫入與發布。
  * 維護要求：新operation要擴充真SDK參數及往返斷言，未知message一律拒絕；本離線整合不是P1-12實機部署或索引唯一性證據。
  */
@@ -39,6 +40,23 @@ namespace SpeechMessage.Dynamics.Deployment.Tests;
 /// <summary>真引擎與真metadata投影對嚴格合成SDK往返，驗實際建立參數、backup先flush、兩次apply與漂移；不連D365。</summary>
 public sealed class SchemaEngineTests
 {
+    /// <summary>後續檢視根只可在先前階段唯讀驗證保留。用真清冊核對每個根，注入未知根及寫入模式都必須拒絕。</summary>
+    [Fact]
+    public void EarlierPublishedVerify_RetainsOnlyLaterReviewedViewRoots()
+    {
+        var root = DeploymentCli.FindRepositoryRoot();
+        var fourth = SchemaFiles.LoadG4PlatformPhase(root, "goodshepherd20");
+        var fifth = SchemaFiles.LoadG5ProductPhase(root);
+        foreach (var view in fourth.Views.Concat(fifth.Views))
+        {
+            Assert.True(UiViewDeployment.IsLaterPublishedRoot(G2ProductPhase.Option, view.Entity, true));
+            Assert.Equal(fifth.Views.Contains(view), UiViewDeployment.IsLaterPublishedRoot(fourth.PhaseScope, view.Entity, true));
+            Assert.False(UiViewDeployment.IsLaterPublishedRoot(G2ProductPhase.Option, view.Entity, false));
+            Assert.False(UiViewDeployment.IsLaterPublishedRoot(fourth.PhaseScope, view.Entity, false));
+        }
+        Assert.False(UiViewDeployment.IsLaterPublishedRoot(fourth.PhaseScope, "new_unapproved", true));
+    }
+
     /// <summary>重現實機新表以根包含子元件而省略顯式欄／key列；第一次必須完整驗收且第二次零SDK寫入，既有表仍逐欄加入。</summary>
     [Fact]
     public void Apply_ServerIncludesChildrenThroughRoot_TwoRunsRemainCompleteAndIdempotent()
@@ -249,15 +267,76 @@ public sealed class SchemaEngineTests
         var writes = service.WriteCount;
         var id = lookup.MetadataId;
         lookup.MetadataId = Guid.NewGuid();
-        Assert.Throws<InvalidDataException>(() => resume.CompleteBatchLookupAudits(batch, [definition], before, historical, default));
+        Assert.Throws<InvalidDataException>(() => resume.CompleteBatchCreatedAudits(batch, [definition], before, historical, default));
         lookup.MetadataId = id;
-        Assert.Throws<InvalidDataException>(() => resume.CompleteBatchLookupAudits(batch with { Sha256 = "" },
+        Assert.Throws<InvalidDataException>(() => resume.CompleteBatchCreatedAudits(batch with { Sha256 = "" },
             [definition], before, historical, default));
         Assert.Equal(writes, service.WriteCount);
-        Assert.Equal(1, resume.CompleteBatchLookupAudits(batch, [definition], before, historical, default));
-        Assert.Equal(0, resume.CompleteBatchLookupAudits(batch, [definition], before, historical, default));
+        Assert.Equal(1, resume.CompleteBatchCreatedAudits(batch, [definition], before, historical, default));
+        Assert.Equal(0, resume.CompleteBatchCreatedAudits(batch, [definition], before, historical, default));
         Assert.True(lookup.IsAuditEnabled.Value);
-        Assert.Equal(writes + 1, service.WriteCount);
+        Assert.Equal(1, service.Publishes);
+        Assert.Equal(writes + 2, service.WriteCount);
+    }
+
+    /// <summary>原合批來源含同輪新增的非Lookup String(36)欄位時，只修復該欄Audit並發布；首次建立的稽核旗標先由測試故障注入為false。</summary>
+    [Fact]
+    public void BatchAudit_RepairsCreatedStringWithoutChangingItsShape()
+    {
+        using var fixture = new Fixture();
+        var loaded = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
+            "cr-b-014-prayer-proxy.schema.json"));
+        var source = loaded.Entities.Single(entity => entity.LogicalName == "new_gs2prayerwindow");
+        var operationId = new SchemaField
+        {
+            LogicalName = "new_operationid", DisplayName = "原操作識別", Type = "string", Phase = loaded.ActivePhase,
+            Required = true, MaxLength = 36
+        };
+        var table = source with
+        {
+            Fields = [source.Fields.Single(field => field.LogicalName == source.PrimaryName), operationId],
+            Keys = []
+        };
+        var definition = loaded with { Entities = [table] };
+        var catalog = OrganizationCatalog.LoadDefault();
+        var service = new Store(fixture.Directory)
+        {
+            OrganizationName = "goodshepherd20", OrganizationId = SchemaChangeOrderBatch.TestOrganizationId,
+            IgnoreAttributeAudit = true
+        };
+        var publisher = Guid.NewGuid();
+        service.PublisherRows.Add(new Entity("publisher", publisher)
+        { ["uniquename"] = definition.Publisher, ["customizationprefix"] = definition.Prefix });
+        service.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = definition.Solution, ["ismanaged"] = false, ["publisherid"] = new EntityReference("publisher", publisher)
+        });
+        var target = catalog.GetTest("goodshepherd20");
+        var before = SchemaMetadata.Read(service, target, default);
+        var batch = SchemaChangeOrderBatch.Create([definition], before, new Clock().GetUtcNow(), catalog);
+        var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), target, catalog);
+        Assert.Empty(engine.Apply(engine.Plan(definition, default), definition, default).Operations);
+
+        var entity = service.Entities.Single(item => item.LogicalName == table.LogicalName);
+        var field = Assert.IsType<StringAttributeMetadata>(entity.Attributes.Single(item => item.LogicalName == operationId.LogicalName));
+        field.IsAuditEnabled = new BooleanManagedProperty(false);
+        var id = field.MetadataId;
+        var historical = SchemaMetadata.Read(service, target, default, retrieveAsIfPublished: false);
+        var resume = new SchemaDeploymentEngine(service, Path.Combine(fixture.Directory, "string-audit"), new Clock(), target, catalog);
+        var writes = service.WriteCount;
+        var auditUpdates = service.AuditUpdatedFields.Count;
+        var publishes = service.Publishes;
+
+        Assert.Equal(1, resume.CompleteBatchCreatedAudits(batch, [definition], before, historical, default));
+        Assert.Equal(0, resume.CompleteBatchCreatedAudits(batch, [definition], before, historical, default));
+        Assert.Equal(writes + 2, service.WriteCount);
+        Assert.Equal(id, field.MetadataId);
+        Assert.Equal(36, field.MaxLength);
+        Assert.Equal(AttributeRequiredLevel.ApplicationRequired, field.RequiredLevel.Value);
+        Assert.True(field.IsAuditEnabled.Value);
+        Assert.Equal("new_operationid", service.AuditUpdatedFields[auditUpdates]);
+        Assert.Equal(auditUpdates + 1, service.AuditUpdatedFields.Count);
+        Assert.Equal(publishes + 1, service.Publishes);
     }
 
     /// <summary>Lookup補開後若原apply在Active鍵建立前失敗，原plan/before只授權補稽核並回傳仍核定的鍵操作；呼叫端須重新plan再完成鍵建立。</summary>
@@ -303,6 +382,49 @@ public sealed class SchemaEngineTests
         Assert.Contains(freshPlan.Operations, operation => operation.Kind == "CreateKey" && operation.Entity == table.LogicalName);
         Assert.Empty(continuationEngine.Apply(freshPlan, definition, default).Operations);
         Assert.Single(service.Entities.Single(entity => entity.LogicalName == table.LogicalName).Keys);
+    }
+
+    /// <summary>CR-B-014 新表的 String 欄即使服務端忽略建立時的稽核旗標，也只以同輪 CreateAttribute ID 補開；完成 Published 讀回且不改長度或必填。</summary>
+    [Fact]
+    public void Apply_ChangeOrderStringAuditIgnored_UpdatesOnlyAuditFlag()
+    {
+        using var fixture = new Fixture();
+        var loaded = SchemaFiles.LoadChangeOrder(Path.Combine(DeploymentCli.FindRepositoryRoot(), "d365", "schema",
+            "cr-b-014-prayer-proxy.schema.json"));
+        var source = loaded.Entities.Single(entity => entity.LogicalName == "new_gs2prayersubmission");
+        var definition = loaded with
+        {
+            Entities = [source with
+            {
+                Fields = source.Fields.Where(field => field.LogicalName is "new_name" or "new_operationid").ToArray(),
+                Keys = []
+            }]
+        };
+        var catalog = OrganizationCatalog.LoadDefault();
+        var service = new Store(fixture.Directory)
+        {
+            OrganizationName = "goodshepherd20", OrganizationId = SchemaChangeOrderBatch.TestOrganizationId,
+            IgnoreAttributeAudit = true
+        };
+        var publisher = Guid.NewGuid();
+        service.PublisherRows.Add(new Entity("publisher", publisher)
+        { ["uniquename"] = definition.Publisher, ["customizationprefix"] = definition.Prefix });
+        service.SolutionRows.Add(new Entity("solution", Guid.NewGuid())
+        {
+            ["uniquename"] = definition.Solution, ["ismanaged"] = false, ["publisherid"] = new EntityReference("publisher", publisher)
+        });
+        var engine = new SchemaDeploymentEngine(service, fixture.Directory, new Clock(), catalog.GetTest("goodshepherd20"), catalog);
+
+        var result = engine.Apply(engine.Plan(definition, default), definition, default);
+
+        Assert.Empty(result.Operations);
+        Assert.Equal(1, service.AuditUpdates);
+        Assert.Equal("new_operationid", Assert.Single(service.AuditUpdatedFields));
+        var entity = service.Entities.Single(item => item.LogicalName == "new_gs2prayersubmission");
+        var operationId = Assert.IsType<StringAttributeMetadata>(entity.Attributes.Single(item => item.LogicalName == "new_operationid"));
+        Assert.Equal(36, operationId.MaxLength);
+        Assert.Equal(AttributeRequiredLevel.ApplicationRequired, operationId.RequiredLevel.Value);
+        Assert.True(operationId.IsAuditEnabled.Value);
     }
 
     /// <summary>plan竄改與來源schema漂移先拒絕，沒有backup就不可發任何寫入；診斷保留原I/O失敗。</summary>
@@ -569,6 +691,10 @@ public sealed class SchemaEngineTests
         internal int PublishedBatchSnapshots { get; private set; }
         /// <summary>只計新增查閱欄的稽核補正，其他UpdateAttribute一律拒絕。</summary>
         internal int AuditUpdates { get; private set; }
+        /// <summary>服務端忽略 CreateAttribute 的 Audit=true，僅供驗證變更單新增一般欄位的受限補開路徑。</summary>
+        internal bool IgnoreAttributeAudit { get; set; }
+        /// <summary>記錄測試替身收到的稽核補開欄位名稱，供精確確認沒有更新其他metadata。</summary>
+        internal List<string> AuditUpdatedFields { get; } = [];
         /// <summary>模擬舊版本已完成建立但發布後兩個查閱稽核仍false，供持原始before的嚴格接續補正。</summary>
         internal bool LoseLookupAuditOnPublish { get; set; }
         /// <summary>新key仍在server非同步建立時保持Pending，保護smoke不得先寫資料。</summary>
@@ -696,7 +822,9 @@ public sealed class SchemaEngineTests
             {
                 if (createField.Attribute.SchemaName == "new_batchfailed" && FirstColumnFailure is { } failure) throw failure;
                 BeforeWrite(); Assert.Equal("SpeechMessageCore", createField.SolutionUniqueName);
-                var field = Materialize(createField.Attribute); AddField(createField.EntityName, field);
+                var field = Materialize(createField.Attribute);
+                if (IgnoreAttributeAudit) field.IsAuditEnabled = new BooleanManagedProperty(false);
+                AddField(createField.EntityName, field);
                 return new CreateAttributeResponse { Results = { ["AttributeId"] = field.MetadataId!.Value } };
             }
             if (request is CreateOneToManyRequest createLookup)
@@ -729,7 +857,11 @@ public sealed class SchemaEngineTests
             if (request is UpdateAttributeRequest audit)
             {
                 if (OrganizationName == "goodshepherd20")
-                    Assert.IsType<LookupAttributeMetadata>(audit.Attribute);
+                {
+                    var existing = Entities.Single(entity => entity.LogicalName == audit.EntityName).Attributes
+                        .Single(field => field.LogicalName == audit.Attribute.LogicalName);
+                    Assert.Equal(existing.GetType(), audit.Attribute.GetType());
+                }
                 else
                 {
                     Assert.True(audit.EntityName is "new_localizedtext" or "new_offeringcategory");
@@ -738,14 +870,24 @@ public sealed class SchemaEngineTests
                 Assert.True(audit.Attribute.IsAuditEnabled.Value);
                 Assert.Null(audit.Attribute.IsSecured);
                 Assert.Null(audit.Attribute.RequiredLevel);
-                Assert.Null(Assert.IsType<LookupAttributeMetadata>(audit.Attribute).Targets);
                 Assert.Null(audit.Attribute.DisplayName);
                 Assert.Null(audit.Attribute.Description);
                 var field = Entities.Single(entity => entity.LogicalName == audit.EntityName).Attributes.Single(field => field.LogicalName == audit.Attribute.LogicalName);
                 Assert.Equal(field.MetadataId, audit.Attribute.MetadataId);
+                Assert.Equal(field.LogicalName, audit.Attribute.LogicalName);
+                if (audit.Attribute is LookupAttributeMetadata lookup) Assert.Null(lookup.Targets);
+                if (audit.Attribute is StringAttributeMetadata text) Assert.Null(text.MaxLength);
+                if (audit.Attribute is MemoAttributeMetadata memo) Assert.Null(memo.MaxLength);
+                if (audit.Attribute is IntegerAttributeMetadata integer) Assert.Null(integer.MaxValue);
+                if (audit.Attribute is DateTimeAttributeMetadata dateTime)
+                {
+                    Assert.Null(dateTime.DateTimeBehavior);
+                    Assert.Null(dateTime.Format);
+                }
                 BeforeWrite();
                 if (AuditScenario != "lost-update") field.IsAuditEnabled = new BooleanManagedProperty(true);
                 AuditUpdates++;
+                AuditUpdatedFields.Add(field.LogicalName);
                 return new UpdateAttributeResponse();
             }
             if (request is InsertOptionValueRequest addOption)

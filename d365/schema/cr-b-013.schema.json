@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 12,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-B-013",
+  "workPackage": "G4-5",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_billingperiod",
+      "displayName": "帳期",
+      "pluralName": "帳期",
+      "isNew": false,
+      "ownershipType": "OrganizationOwned",
+      "audit": true,
+      "optimisticConcurrency": true,
+      "primaryName": "new_name",
+      "fields": [
+        {
+          "logicalName": "new_invoicesellerid",
+          "displayName": "原賣方識別",
+          "type": "string",
+          "phase": 12,
+          "required": false,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_invoiceledgerid",
+          "displayName": "原發票識別",
+          "type": "string",
+          "phase": 12,
+          "required": false,
+          "maxLength": 36
+        },
+        {
+          "logicalName": "new_invoicerevision",
+          "displayName": "原發票版次",
+          "type": "string",
+          "phase": 12,
+          "required": false,
+          "maxLength": 19
+        }
+      ],
+      "keys": []
+    }
+  ]
+}
