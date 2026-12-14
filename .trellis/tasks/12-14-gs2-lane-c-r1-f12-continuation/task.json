@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12 第二次 goodshepherd20 角色操作 AggregateException 後，03:59 唯讀核實三筆固定 BU 角色複本及執行者唯一關聯；已補 rollback-f12-failed-role 精確回收 CLI。回收 helper 15/15、正式組織護欄 57/57。下一步通知 A/B 開新窗口、回收三個固定角色與執行者關聯並讀回零殘留；Action 不註冊，F12 不啟用。外部雙模型審查未完成。",
+  "nextAction": "F12 指派失敗後的唯一執行者關聯已回收，三個固定 BU 角色仍存在，三測試主體有效 F12 權限均為零；不宣告零殘留。已更新受限 cleanup CLI 記錄平台原始 fault/errorCode/traceText；15/15 helper、57/57 production guard 通過。下一步於新通知窗口精確核對並清除三角色，依故障回執調整 Delete 順序/API，完成零殘留讀回。禁止重指派或註冊 Action。外部雙模型審查未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
