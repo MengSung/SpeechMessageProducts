@@ -467,7 +467,7 @@ internal sealed partial class D365OfferingAuthorityStore(IDataverseConnectionMan
         return latest;
     }
 
-    /// <summary>驗證代登旁表的正式主鍵、UserOwned／稽核、欄型及 tenant＋operation Active key。</summary>
+    /// <summary>驗證代登旁表的正式主鍵、UserOwned／稽核、欄型及 operation＋tenant 欄序的 Active key。</summary>
     private static void RequireCashDraftMetadata(Microsoft.Xrm.Sdk.IOrganizationService service, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -487,7 +487,7 @@ internal sealed partial class D365OfferingAuthorityStore(IDataverseConnectionMan
             metadata.Keys?.Count(key => key is { LogicalName: "new_ak_gs2offeringcashdraft_operation" } &&
                 key.EntityKeyIndexStatus.ToString() == "Active" &&
                 key.KeyAttributes is { Length: 2 } attributes &&
-                attributes[0] == "new_tenantid" && attributes[1] == "new_operationid") != 1 ||
+                attributes[0] == "new_operationid" && attributes[1] == "new_tenantid") != 1 ||
             !HasString(metadata, "new_name", 100, required: true) ||
             !HasLookup(metadata, "new_tenantid", "account", required: true) ||
             !HasLookup(metadata, "new_actorcontactid", "contact", required: true) ||

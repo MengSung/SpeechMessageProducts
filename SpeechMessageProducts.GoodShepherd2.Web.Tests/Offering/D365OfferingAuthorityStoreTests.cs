@@ -6,6 +6,7 @@
  *
  * 主要流程：以 WhoAmI 合成回覆固定測試組織，分別提供缺 CR-A-010 欄位／Active key／Lookup 雙端關聯的 metadata，
  * 以及完整候選 metadata／教會／Contact／類別／意圖列，驗證付款意圖建立、原單入帳、未知交易恢復、代登與年度收據。
+ * 代登草稿測試也固定 Published Alternate Key 的 operation／tenant 欄序，並以錯序故障注入證明 gate 在資料讀取前拒絕漂移。
  * 嚴格 SDK mock 會檢查 Alternate Key、ExecuteTransaction、RowVersion、資源所有權與教會隔離查詢形狀。
  *
  * 使用邊界與維護：新結構未發布或 metadata 不符時，資料列讀寫必須在同一短期 lease 內 fail closed；
@@ -472,6 +473,96 @@ public sealed class D365OfferingAuthorityStoreTests
         lease.Verify(value => value.MarkFaulted(), Times.Once);
     }
 
+    /// <summary>只接受 Published operation／tenant 欄序的 Active key，錯序時在讀取任何代登列前拒絕。</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task CashDraft_PublishedAlternateKey_RequiresExactOperationThenTenantOrder(
+        bool publishedOrderMatches, bool shouldRead)
+    {
+        var operationId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var actor = new OfferingActor(ChurchId, ContactId);
+        var row = new Entity("new_gs2offeringcashdraft", Guid.NewGuid())
+        {
+            ["new_tenantid"] = new EntityReference("account", ChurchId),
+            ["new_actorcontactid"] = new EntityReference("contact", ContactId),
+            ["new_donorcontactid"] = new EntityReference("contact", donorId),
+            ["new_offeringcategoryid"] = new EntityReference("new_offeringcategory", CategoryId),
+            ["new_operationid"] = operationId.ToString("D"),
+            ["new_amount"] = 125,
+            ["new_note"] = "合成代登",
+            ["new_method"] = new OptionSetValue(100000000),
+            ["statecode"] = new OptionSetValue(0)
+        };
+        var sdk = new Mock<IOrganizationService>(MockBehavior.Strict);
+        sdk.Setup(service => service.Execute(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) => request switch
+            {
+                WhoAmIRequest => Identity(),
+                RetrieveEntityRequest metadata when metadata.LogicalName == "new_gs2offeringcashdraft" =>
+                    ReadMetadata(CreatePublishedCashDraftMetadata(publishedOrderMatches)),
+                RetrieveEntityRequest metadata => ReadMetadata(CreateOfferingRelationshipMetadata(metadata.LogicalName)),
+                _ => throw new InvalidOperationException("Unexpected SDK request in the cash-draft key-order test.")
+            });
+        sdk.Setup(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryBase input) =>
+            {
+                var query = Assert.IsType<Microsoft.Xrm.Sdk.Query.QueryExpression>(input);
+                Assert.Equal("new_gs2offeringcashdraft", query.EntityName);
+                Assert.Equal(ChurchId, Assert.Single(query.Criteria.Conditions
+                    .Where(condition => condition.AttributeName == "new_tenantid")).Values[0]);
+                Assert.Equal(operationId.ToString("D"), Assert.Single(query.Criteria.Conditions
+                    .Where(condition => condition.AttributeName == "new_operationid")).Values[0]);
+                return new EntityCollection([row]);
+            });
+        sdk.Setup(service => service.Retrieve("account", ChurchId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("account", ChurchId)
+            {
+                ["new_product"] = "GoodShepherd2",
+                ["new_istenant"] = new OptionSetValue(100000001),
+                ["new_istesttenant"] = new OptionSetValue(100000001),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("contact", It.IsAny<Guid>(),
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns((string _, Guid id, Microsoft.Xrm.Sdk.Query.ColumnSet _) => new Entity("contact", id)
+            {
+                ["parentcustomerid"] = new EntityReference("account", ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+        sdk.Setup(service => service.Retrieve("new_offeringcategory", CategoryId,
+                It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>()))
+            .Returns(new Entity("new_offeringcategory", CategoryId)
+            {
+                ["new_accountid"] = new EntityReference("account", ChurchId),
+                ["statecode"] = new OptionSetValue(0)
+            });
+
+        var lease = Lease(sdk.Object);
+        var manager = new Mock<IDataverseConnectionManager>(MockBehavior.Strict);
+        manager.Setup(value => value.Acquire(It.IsAny<CancellationToken>())).Returns(lease.Object);
+        var store = new D365OfferingAuthorityStore(manager.Object, Mock.Of<IAccessPolicy>());
+
+        if (shouldRead)
+        {
+            var result = await store.ReadAsync(actor, operationId, CancellationToken.None);
+            Assert.Equal(new OfferingCashEntry(actor, operationId, donorId, CategoryId, 125m, "合成代登",
+                OfferingMethod.Cash), result);
+            sdk.Verify(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Once);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.ReadAsync(actor, operationId, CancellationToken.None));
+            sdk.Verify(service => service.RetrieveMultiple(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
+        }
+
+        lease.Verify(value => value.Dispose(), Times.Once);
+        lease.Verify(value => value.MarkFaulted(), Times.Exactly(shouldRead ? 0 : 1));
+    }
+
     /// <summary>回傳固定測試組織身分，使測試不依賴目前工作站或 User Secrets。</summary>
     private static WhoAmIResponse Identity() => new()
     {
@@ -537,6 +628,41 @@ public sealed class D365OfferingAuthorityStoreTests
         SetMetadata(entity, nameof(EntityMetadata.ManyToOneRelationships), intentRelationships);
         SetMetadata(entity, nameof(EntityMetadata.OneToManyRelationships), intentRelationships
             .Where(relationship => relationship.ReferencedEntity == IntentTableName).ToArray());
+        return entity;
+    }
+
+    /// <summary>建立只供合成 gate 測試使用的代登 Published metadata，可注入唯一鍵欄序錯誤。</summary>
+    private static EntityMetadata CreatePublishedCashDraftMetadata(bool correctKeyOrder)
+    {
+        var entity = new EntityMetadata
+        {
+            LogicalName = "new_gs2offeringcashdraft",
+            OwnershipType = OwnershipTypes.UserOwned,
+            IsAuditEnabled = new BooleanManagedProperty(true)
+        };
+        SetMetadata(entity, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
+        SetMetadata(entity, nameof(EntityMetadata.PrimaryIdAttribute), "new_gs2offeringcashdraftid");
+        SetMetadata(entity, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
+        var key = ActiveKey("new_ak_gs2offeringcashdraft_operation", "new_operationid");
+        key.KeyAttributes = correctKeyOrder
+            ? ["new_operationid", "new_tenantid"]
+            : ["new_tenantid", "new_operationid"];
+        SetMetadata(entity, nameof(EntityMetadata.Keys), new[] { key });
+        var method = Choice("new_method", 100000000, 100000001, 100000002, 100000003);
+        method.RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired);
+        SetMetadata(entity, nameof(EntityMetadata.Attributes), new AttributeMetadata[]
+        {
+            StringField("new_name", 100, true), StringField("new_operationid", 36, true),
+            StringField("new_note", 120, false), LookupField("new_tenantid", "account", true),
+            LookupField("new_actorcontactid", "contact", true), LookupField("new_donorcontactid", "contact", true),
+            LookupField("new_offeringcategoryid", "new_offeringcategory", true), method,
+            new IntegerAttributeMetadata
+            {
+                LogicalName = "new_amount",
+                RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+            }
+        });
+        SetMetadata(entity, nameof(EntityMetadata.ManyToOneRelationships), CashDraftRelationships());
         return entity;
     }
 
@@ -1168,8 +1294,8 @@ public sealed class D365OfferingAuthorityStoreTests
             SetMetadata(cash, nameof(EntityMetadata.PrimaryIdAttribute), "new_gs2offeringcashdraftid");
             SetMetadata(cash, nameof(EntityMetadata.PrimaryNameAttribute), "new_name");
             SetMetadata(cash, nameof(EntityMetadata.IsOptimisticConcurrencyEnabled), true);
-            var key = ActiveKey("new_ak_gs2offeringcashdraft_operation", "new_tenantid");
-            key.KeyAttributes = ["new_tenantid", "new_operationid"];
+            var key = ActiveKey("new_ak_gs2offeringcashdraft_operation", "new_operationid");
+            key.KeyAttributes = ["new_operationid", "new_tenantid"];
             SetMetadata(cash, nameof(EntityMetadata.Keys), new[] { key });
             var method = Choice("new_method", 100000000, 100000001, 100000002, 100000003);
             method.RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired);
