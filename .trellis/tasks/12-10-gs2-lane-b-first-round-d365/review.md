@@ -79,3 +79,9 @@ CR-B-009／010 的 Published 快照 SHA-256 FAA4EBB5C45AD06BCF6FA09CA478C7116611
 - 外部雙模型審查因供應商額度不足未完成，未標記為通過。
 
 2026-12-14 08:13 Asia/Taipei (UTC+08:00)｜G2-3 CR-B-015 離線比對線 C 20261213-224725 Published export 171C7D4F5F2D148B98F2676F66B7DB9014B0442BA5AC37255FDB0F0705EC9A41 與 gs2-20261213-fifth/cr-b-015.schema.json。new_level 小組、區域、牧者依序為 100000000、100000001、100000002。寫入、同案比對及派送讀取共用映射，原任務 new_escalationlevel 使用整數。安全入口 Care Release 227／227，含錯碼與三層往返。回執 C:/ProgramData/SpeechMessage/evidence/gs2/G2-3/level-contract-20261214/tests_net10.0_20261214081159.trx，SHA-256 90E7C14172BA096DBD293AA01F0CD7CFF0BBD83B585CC3B8988D688554859173。文件守門 3420／0。線 C 窗口結束後驗正式 adapter 自有列寫入、讀回、精確清理。F4 權威列第二輪，產品缺權威時拒絕。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-14 09:55 Asia/Taipei (UTC+08:00)｜G2-2 正式資料列閉環與本地檢查
+
+- G2-2 修正提交 `7ebbfe73ad48d9863928c5c0ffa6fae9e6c4ec3f`。Weekly 安全入口 Release 113／113 通過；LiveGS2 主案例正式週報讀回 1 筆、並行兩次同結果、快照與本輪 pastoralnode／List fixtures 精確清理零殘留；失敗意圖冪等對帳 ReadbackOnly 1／1 通過。
+- TRX 與 receipt 完整路徑及 SHA-256 已記於 `wp-reports/GS2-G2-2-週報統計.md` 和 `實作進度資料-線B.js`。
+- 本地覆核確認日期只依 UTC 值轉台北曆日、拒絕 Local Kind、前置 fixtures 以同一 ExecuteTransaction 產生並按本輪主鍵／RowVersion 清理。外部雙模型審查因供應商額度不足未完成，沒有標記為通過。

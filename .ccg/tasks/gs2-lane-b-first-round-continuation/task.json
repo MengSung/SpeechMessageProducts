@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "G2-3 為第一個未完成包。Published 欄位型別閘門 3/3 已通過，F4 原事件／claim／ack 權威與同交易 owner 尚未驗證。先盤點可離線補完的正式 Host/F4 工作，保持 writer fail closed，再依序續 G3-1、G3-3、G4-5、G5-4。",
+  "nextAction": "先在 12:00 前完成 G3-3 CR-B-008 缺項對帳與變更單通知；其後續做 G3-1、G3-3 可安全完成的正式資料層／Host 工作及其餘第一輪包。G2-2 已以 7ebbfe73a 完成自有表 LiveGS2，跨包權威維持 fail closed。",
   "createdAt": "2026-12-13T20:32:55Z",
-  "branch": "codex/gs2-lane-b-clean"
+  "branch": "gs2/lane-b"
 }
