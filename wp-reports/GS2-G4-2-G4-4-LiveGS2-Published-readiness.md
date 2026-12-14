@@ -1,0 +1,7 @@
+# G4-2／G4-4 Published readiness 與 LiveGS2 邊界
+
+2026-12-14 09:41–09:44 Asia/Taipei (UTC+08:00) 使用安全入口分別核驗正式 adapter：
+- G4-2 的 D365TrialLifecycleStore.ClaimAsync 於最新 Published metadata 守門拒絕，沒有進入業務資料列 I/O。LiveGS2 1／1 通過的是缺契約即拒絕，不能計為自有表寫入／讀回／清理。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-a-lock-20261214/refresh/G4-2-D365/tests_net10.0_20261214094107.trx，SHA-256 A5E875806B8E846C51728721397B0E668B7666D2466C9F07AF65EA560CDD6D28。trial claim/job 尚未見必要 Active keys，保留 fail closed。
+- G4-4 D365DashboardDataAuthority.ReadLatestAsync 實際讀取並核對當前快照資料端，回傳無快照，未寫入。這不是自有資料列完整閉環。安全入口 LiveGS2 1／1 唯讀通過。回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-a-lock-20261214/refresh/G4-4-D365/tests_net10.0_20261214094414.trx，SHA-256 DA630D03853AF1524E0D62FF1E44AC0307AA00A350C059F61E9CA9CF2976B0AB。該讀回使用測試教會主鍵作探測 scope，沒有使用者核定的平台 Account／DataBinding 組態，故不宣稱正式平台快照範圍驗收。
+
+最新 Published metadata D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/d365/snapshots/goodshepherd20/20261214-013956-3312372-478b584bfb5140608e9dcad79ad3d9df/metadata.json，SHA-256 B0C2D580ED02961299AE924AF6DE05C3772140307970F70A8A4A6CD453EA39BB，顯示 G4-4 快照欄與平台鍵已 Active。要完成正式 adapter 寫入／讀回／精確清理，仍需 Host 核定的平台 Account 與 DataBindingId 測試範圍；不能把 g201 教會主鍵冒充平台帳戶。G4-2 尚缺結構則由線 C 後續 Published 讀回。
