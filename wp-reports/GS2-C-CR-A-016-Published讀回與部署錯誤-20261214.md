@@ -54,3 +54,18 @@ apply 命令曾因 UI metadata publication guard 拋出 InvalidDataException。�
 CR-A-016 的本次 12 欄結構已讀回。這不驗收 G3-4 writer、F9／F4／F5 同交易、月份與額度 fence 或 366 日整體 LiveGS2。線 A／B 可依讀回結果續做程式。線 C 暫停寫入與 G3-0 LiveGS2。UI publication guard 的 mismatch path 尚未確認，保留為工具故障調查項，不以再次 apply 探查。
 
 外部雙模型審查因供應商額度不足未完成，未標示為通過。
+
+## CR-A-016 新增請假範圍鎖
+
+2026-12-14 21:20 Asia/Taipei (UTC+08:00)｜CR-A-016 new_leavescopefence 結構已套用 5BD01D164F0170AD789E16957E211A89966ABEC7E47220B42825894A7438CB83。表與四欄 Published，new_tenantid 必填 Lookup → account 稽核已補開，new_ak_leavescopefence_scope Active。11／11，交易容量另驗。D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-131854-5946221-695d2b43a2994f219663732ef8bae653\schema-change-order-batch-readback.json
+
+本輪只套用新表。首次 apply 及第一次 verify 均 exit 3，鍵的建立及納入兩項等待同一索引。原計畫只讀重驗 exit 0。UserOwned、Audit=true、OptimisticConcurrency=true，必要 new_name String(100)、new_scopekey String(160)、new_touchtoken String(36)。唯一鍵請求順序 new_tenantid、new_scopekey，快照按名稱排序，僅證明欄位集合。366 日容量、競爭與回滾另驗。
+
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-130712-9555594-4e28ebaaf2fa43ae9c21b2c093c4c967\schema-change-order-batch-plan.json SHA-256 CD8218B4EC4C03BE3BBD7A2AA9C84309045160402ACC7F770240A1C549680C87
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-130712-9555594-4e28ebaaf2fa43ae9c21b2c093c4c967\schema-change-order-batch-before.json SHA-256 B2B864E49EA9CA2456C61FD160C56228A35342F2A41F2F6117B7D3D4FAE76A28
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-130831-9122813-6d7280442ab1478f83526c176174b064\lookup-1e34076796f249009e6a16cd4a1d05e1-after.json SHA-256 F454D76034C94B51BE587A2871C564FD9F4B9040A9A64B71B101A2A333205ECE
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-130831-9122813-6d7280442ab1478f83526c176174b064\lookup-1e34076796f249009e6a16cd4a1d05e1-before.json SHA-256 19F71972280C019A981F9CACC6B3371D1A14BB1A01E94F93B7804E0428115E61
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-130831-9122813-6d7280442ab1478f83526c176174b064\schema-change-order-batch-readback.json SHA-256 B5177B07544B0A0A8023746F5684917A4BA87F31B92B5DCD82BD3BAA017CE349
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-131854-5946221-695d2b43a2994f219663732ef8bae653\schema-change-order-batch-readback.json SHA-256 8A1FD05197E038F9BBC7E56F15C87BBC178D8D507A68D25B71120371D764D2DD
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-131854-5946221-695d2b43a2994f219663732ef8bae653\after-metadata.json SHA-256 5BD01D164F0170AD789E16957E211A89966ABEC7E47220B42825894A7438CB83
+- D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\d365\goodshepherd20\20261214-131854-5946221-695d2b43a2994f219663732ef8bae653\g3-precheck.json SHA-256 ED72B02186F8898475CEF9DC60DEC9A058CB4B52399DC2AF4CA0A3131BF7E93D
