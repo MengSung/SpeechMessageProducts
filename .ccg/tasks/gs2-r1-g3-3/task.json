@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "續做 G3-3：D365ServiceSlotStore 已接入 AddLaneB 並以 161d250fc 完成離線 capability fail-closed；等待 CR-B-008 Published／原操作／Channel／同交易 receipt-outbox 權威後，再做本包 LiveGS2，否則維持資料端未接。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "G3-3 defaults LiveGS2 正向案例已編譯並以正式內嵌 61/5/20 種子驗離線契約；fresh Published key order 已對齊。線 C D365 LiveGS2 寫入窗口尚未收到結束通知，故先續離線缺口及其他包；收到窗口結束後執行安全入口 G3-3 自有表閉環。CR-B-008 原操作/Channel/receipt/outbox owner 缺項仍 fail closed。",
   "createdAt": "2026-12-06T19:36:42.7944336+08:00",
   "branch": "gs2/lane-b",
   "r1PublishedSchemaReadback": "2026-12-07 11:09 Asia/Taipei (UTC+08:00)｜phase 11 服事九張目標表均未發布，依原清冊逐表讀回欄位與 Active 鍵。 版控候選已覆蓋本包原清冊的實體、欄位與鍵組合。必要結構讀回依 05 §2 尚待，沿 GS2-B-R1-CLOSEOUT-READBACK-001 接續。 已發布現況 SHA-256 615C17DBEB4B4F2D9AD5BD5B8C7370C450BCC217BA4F73FA9DEAB6B7C3A24E16。",
