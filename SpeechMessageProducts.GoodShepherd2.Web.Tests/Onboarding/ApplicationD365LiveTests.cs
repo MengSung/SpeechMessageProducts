@@ -264,7 +264,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
             OpenGuard.ForOpenApplication(null, registration), reviewVersion: 1);
 
     /// <summary>以獨立期限借用清理租約，清理失敗後先淘汰該連線再歸還資源。</summary>
-    private static void CleanupRound(IDataverseConnectionManager manager,
+    internal static void CleanupRound(IDataverseConnectionManager manager,
         (Guid Correlation, string Applicant) first, (Guid Correlation, string Applicant) second,
         string registration, string alternative)
     {
@@ -332,7 +332,7 @@ public sealed class ApplicationD365LiveTests(ITestOutputHelper output)
     }
 
     /// <summary>單案 UTC 固定到秒、關聯由伺服器產生、案件編號只含本案合成片段。</summary>
-    private sealed class TestValues(string tag) : IOnboardingClock, ICorrelationIdGenerator, ICaseNumberGenerator
+    internal sealed class TestValues(string tag) : IOnboardingClock, ICorrelationIdGenerator, ICaseNumberGenerator
     {
         /// <summary>固定單案 UTC 時間，精確到 D365 可讀回的秒。</summary>
         public DateTime UtcNow { get; } = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).UtcDateTime;
