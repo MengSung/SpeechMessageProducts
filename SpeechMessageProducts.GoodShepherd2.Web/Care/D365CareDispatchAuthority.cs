@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+讀回派送列時先驗證局部選項碼，再以對應角色重查指派。未知碼在查詢受眾前拒絕。
 目的與定位：G2-3 Care F5 派送的固定 goodshepherd20 唯讀 authority adapter，供 AddLaneB 的 F4 派送工作重驗原始通知意圖及當前收件權限。
 主要功能與流程：先核對已發布 CareTask／CareLog 核心結構與 outbox 專用欄鍵，再依原教會與 canonical EventId 查唯一 durable outbox；接著用專用 Care operations 重驗 F8 與現任角色／任務，重讀目前 Channel 配發及 LIFF，最後在另一個短期 D365 lease 核對原 Contact 仍啟用、屬同教會且其 LINE userId 在教會內唯一。缺列回空，傳輸或投影不明拋出固定錯誤，絕不改用新事件、Channel 或備援收件人。
 信任邊界與資源生命週期：組織只取自啟動部署，教會與事件只取自已驗 JobScope 和持久 outbox，Contact／LINE 主體從 D365 當次讀回；不保留 credential、租約或跨次快取。同步 SDK 由共用 lease helper 驗 WhoAmI、在返回前排空並 Dispose，非同步 F8 完成後才開始下一個同步讀取；取消不遺棄作用中的 SDK 呼叫。
@@ -162,7 +163,7 @@ internal sealed class D365CareDispatchAuthority : ICareDispatchAuthority
                 channelKey.Any(character => character is < '0' or > '9') ||
                 row.GetAttributeValue<string>("new_liffid") is not { Length: >= 3 and <= 128 } liffId ||
                 liffId.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '-' or '_')) ||
-                row.GetAttributeValue<OptionSetValue>("new_level") is not { Value: >= 0 and <= 2 })
+                row.GetAttributeValue<OptionSetValue>("new_level") is null)
                 throw new InvalidOperationException("關懷派送原事件欄位與固定候選不符。");
             return row;
         }, ct);
@@ -173,7 +174,7 @@ internal sealed class D365CareDispatchAuthority : ICareDispatchAuthority
     {
         var taskId = row.GetAttributeValue<EntityReference>("new_caretaskid")!.Id;
         var recipientId = row.GetAttributeValue<EntityReference>("new_recipientcontactid")!.Id;
-        var level = (CareEscalationLevel)row.GetAttributeValue<OptionSetValue>("new_level")!.Value;
+        var level = CareDeliveryLevel.Decode(row.GetAttributeValue<OptionSetValue>("new_level")!.Value);
         var role = RoleFor(level);
         var tasks = await operations!.ReadAssignedAsync(new LiffActor(recipientId, scope.ChurchId,
             Array.Empty<string>()), 200, ct).ConfigureAwait(false);

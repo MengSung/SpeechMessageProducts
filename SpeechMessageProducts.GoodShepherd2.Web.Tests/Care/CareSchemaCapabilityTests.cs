@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+合成派送層級依 CR-B-015 使用局部選項，注入任務整數碼以驗證欄位漂移會阻止交易。
 本檔的週快照與投遞合成欄位亦供關懷交易測試逐案建立，以免兩個守門使用相異結構。
 目的與定位：保護 G2-3 D365 關懷介接的固定組織、核心任務／結果結構及【暫定】派送 outbox 候選門檻。
 主要功能與流程：以合成 IOrganizationService 回傳 WhoAmI、Care 表、原小組及 outbox metadata，注入缺表、缺欄、錯主鍵、
@@ -13,6 +14,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Moq;
+using SpeechMessageProducts.GoodShepherd.Core.CareTasks;
 using SpeechMessageProducts.GoodShepherd2.Web.Care;
 using ToolUtilityNameSpace.Dataverse;
 using Xunit;
@@ -124,8 +126,21 @@ public sealed class CareSchemaCapabilityTests
         Assert.Equal(0, fixture.Writes);
     }
 
+    /// <summary>依 CR-B-015 獨立列出三種正式選項，驗證任務整數與派送選項在往返時保持同一受眾。</summary>
+    [Theory]
+    [InlineData(CareEscalationLevel.Group, 100000000)]
+    [InlineData(CareEscalationLevel.Area, 100000001)]
+    [InlineData(CareEscalationLevel.Pastor, 100000002)]
+    public void DeliveryLevel_RoundTripsPublishedChoice(CareEscalationLevel level, int choice)
+    {
+        Assert.Equal(choice, CareDeliveryLevel.Encode(level));
+        Assert.Equal(level, CareDeliveryLevel.Decode(choice));
+        Assert.Throws<InvalidOperationException>(() => CareDeliveryLevel.Decode((int)level));
+    }
+
     /// <summary>F4 原事件候選的欄型、上限、Active 唯一鍵及併發能力漂移時拒絕 shape readiness。</summary>
     [Theory]
+    [InlineData("outbox-level")]
     [InlineData("outbox-key")]
     [InlineData("outbox-eventid")]
     [InlineData("outbox-target")]
@@ -335,7 +350,20 @@ public sealed class CareSchemaCapabilityTests
                 new LookupAttributeMetadata { LogicalName = "new_recipientcontactid", Targets = [mismatch == "outbox-target" ? "account" : "contact"] },
                 new StringAttributeMetadata { LogicalName = "new_channelkey", MaxLength = 20 },
                 new StringAttributeMetadata { LogicalName = "new_liffid", MaxLength = 128 },
-                new PicklistAttributeMetadata { LogicalName = "new_level" }
+                new PicklistAttributeMetadata
+                {
+                    LogicalName = "new_level",
+                    OptionSet = new OptionSetMetadata
+                    {
+                        IsGlobal = false,
+                        Options =
+                        {
+                            new OptionMetadata { Value = 100000002 },
+                            new OptionMetadata { Value = mismatch == "outbox-level" ? 0 : 100000000 },
+                            new OptionMetadata { Value = 100000001 }
+                        }
+                    }
+                }
             });
             return metadata;
         }

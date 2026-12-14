@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+派送列使用 CR-B-015 局部選項，原任務仍以整數保存層級，兩者共用同一業務層級。
 目的與定位：G2-3 Care D365 原子交易介接邊界，依 CR-B-012、CR-B-015 檢查固定 goodshepherd20 的已發布任務與紀錄結構。
 主要功能與流程：四個 ICareTaskTransactions 操作先核對指令範圍與固定部署，再以 Host 借用的單一 Dataverse lease
 驗 WhoAmI、讀取任務、紀錄與原小組父關聯、檢查正式主鍵、欄型、RowVersion、樂觀並行、既有任務鍵，
@@ -99,7 +100,7 @@ internal sealed class D365CareTaskTransactions(IDataverseConnectionManager manag
                 ["new_recipientcontactid"] = new EntityReference("contact", delivery.Recipient.ContactId),
                 ["new_channelkey"] = candidate.ChannelKey,
                 ["new_liffid"] = candidate.LiffId,
-                ["new_level"] = new OptionSetValue((int)delivery.Level)
+                ["new_level"] = new OptionSetValue(CareDeliveryLevel.Encode(delivery.Level))
             };
             var transaction = D365CareTransactionCandidates.BuildCreate(candidate, authority.Fences,
                 new CreateRequest { Target = task }, new CreateRequest { Target = intent });

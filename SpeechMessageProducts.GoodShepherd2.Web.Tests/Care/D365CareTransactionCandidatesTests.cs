@@ -1,5 +1,6 @@
 /*
 檔案整體說明
+派送意圖以 CR-B-015 的局部選項碼組裝，與原任務整數層級分別驗證。
 目的與定位：保護 G2-3 暫定交易候選的 CareTask／CareLog CAS、OperationId 冪等、權限 fencing 與 F4 durable outbox。
 主要功能與流程：使用純值 Care 命令及合成 SDK requests 驗證一筆 Create＋outbox 交易、一筆 task CAS＋CareLog 交易，
 並以記憶體交易模擬器注入 fence 版本衝突與 outbox 建立故障。斷言確認穩定列鍵、原操作內容比對及整筆 rollback。
@@ -275,7 +276,7 @@ public sealed class D365CareTransactionCandidatesTests
         row["new_recipientcontactid"] = new EntityReference("contact", Leader);
         row["new_channelkey"] = candidate.ChannelKey;
         row["new_liffid"] = candidate.LiffId;
-        row["new_level"] = new OptionSetValue((int)command.Delivery.Level);
+        row["new_level"] = new OptionSetValue(CareDeliveryLevel.Encode(command.Delivery.Level));
         return new CreateRequest { Target = row };
     }
 
