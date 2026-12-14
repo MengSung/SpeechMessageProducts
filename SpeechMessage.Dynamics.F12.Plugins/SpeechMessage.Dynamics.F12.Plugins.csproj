@@ -1,18 +1,19 @@
 <!--
 檔案整體說明
 目的與定位：建置 CX-034 C-041 受限 F12 的獨立 D365 9.1 外掛組件，讓測試組織新增步驟可以使用獨立組件身分。
-主要功能與流程：提供同步子 Create 與帳戶保留欄守門的 net462 產品輸出，由既有 net48 測試宿主載入核對。
-使用邊界與維護：Xrm SDK 由平台提供，本組件直接編入 F12 單一來源樹，沒有主機或既有外掛組件相依。一般建置無網路操作、金鑰讀取或部署。明示 SpeechMessagePackagePlugin 時只允許 Release 以程序指定的既有金鑰簽署，移除未簽章的測試友元並隔離輸出。缺金鑰中止，成品仍須另驗強式名稱與註冊證據。
+主要功能與流程：提供 V2 父動作、同步子 Create 與帳戶保留欄守門的 net462 產品輸出，由既有 net48 測試宿主載入核對。
+使用邊界與維護：Xrm SDK 由平台提供，本組件直接編入 F12 單一來源樹，沒有主機或既有外掛組件相依。一般建置無網路操作、金鑰讀取或部署。明示 SpeechMessagePackagePlugin 時只允許 Release 以程序指定的既有金鑰簽署，移除未簽章的測試友元並隔離輸出。只將 Newtonsoft.Json 及 System.ValueTuple 內部化到獨立成品，缺金鑰中止，成品仍須另驗強式名稱與註冊證據。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net462</TargetFramework>
     <SpeechMessageStrictCode>true</SpeechMessageStrictCode>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <ILRepackTargetsFile>$(MSBuildThisFileDirectory)F12Merge.targets</ILRepackTargetsFile>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(SpeechMessagePackagePlugin)' == 'true'">
-    <OutputPath>../artifacts/plugins/f12/$(Configuration)/</OutputPath>
+    <OutputPath>../artifacts/plugins/f12-input/$(Configuration)/</OutputPath>
     <IntermediateOutputPath>obj/f12-signed/$(Configuration)/</IntermediateOutputPath>
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>$([System.Environment]::GetEnvironmentVariable('SPEECHMESSAGE_PLUGIN_KEYFILE'))</AssemblyOriginatorKeyFile>
@@ -26,6 +27,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" PrivateAssets="all" />
+    <PackageReference Include="ILRepack.Lib.MSBuild.Task" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" />
     <PackageReference Include="Newtonsoft.Json" />
     <Compile Include="../SpeechMessage.Dynamics.Platform.Plugins/F12/**/*.cs" Link="F12/%(RecursiveDir)%(Filename)%(Extension)" />

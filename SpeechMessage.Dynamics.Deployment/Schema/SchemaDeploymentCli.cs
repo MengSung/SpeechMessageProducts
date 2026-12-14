@@ -38,6 +38,7 @@
  * "--phase 13-readonly" 限核定測試複本的唯讀計畫與驗證。13-survey-first 另驗三表固定計畫、兩鎖與送出標記。
  * 13-survey-resume 固定原首批證據及 41 項剩餘計畫，使用獨立的兩鎖窗口與不可覆寫續作標記。
  * apply沿用既有OrganizationWriteLock，持有期間重新盤點／驗plan／保存before／新增；唯讀匯出寫到d365/snapshots/組織的唯一操作目錄。
+ * 合批SDK fault保存原Request與有限遮罩內容；後段本機驗收例外以LocalValidation標記，避免誤報成SDK request。
  * smoke與新Lookup稽核補正同持寫鎖；前者先確認已發布結構與Active key、建立及清理自身合成列，後者須原始plan/before且不允許通用metadata更新。
  * 輸出：plan同時提供JSON與可閱讀Markdown；verify有差異為1、key未Active為3、拒絕為2、caller取消為130，只有完整一致才為0。
  * 生命週期與保密：每指令使用本地候選及單一lease，using先歸還服務再釋放寫鎖；沒有共用request、credential、結果cache或無界背景工作。
@@ -499,8 +500,26 @@ internal static class SchemaDeploymentCli
             return 0;
         }
         if (command != "apply") throw new InvalidDataException("Invalid batch command.");
-        var result = engine.ApplyChangeOrderBatch(approved, definitions, token, report);
-        return ReportChangeOrderBatchReadback(result, "Batch apply readback", directory, output);
+        try
+        {
+            var result = engine.ApplyChangeOrderBatch(approved, definitions, token, report);
+            return ReportChangeOrderBatchReadback(result, "Batch apply readback", directory, output);
+        }
+        catch (InvalidDataException exception)
+        {
+            // SDK observer 已保存的原件優先。回執寫入失敗需獨立回報，仍由外層處理原始驗收錯誤。
+            try
+            {
+                if (!File.Exists(Path.Combine(directory, "schema-apply-failure.json")))
+                    SchemaApplyFailureEvidence.Write(directory,
+                        new Microsoft.Xrm.Sdk.OrganizationRequest { RequestName = "LocalValidation" }, exception, TimeProvider.System.GetUtcNow());
+            }
+            catch (Exception evidenceError)
+            {
+                _ = ReportFailure(evidenceError, report, output);
+            }
+            throw;
+        }
     }
 
     /// <summary>由正式組織鎖的機器根定位線 C 可寫的 GS2 協作目錄，僅供 goodshepherd20 合批。</summary>

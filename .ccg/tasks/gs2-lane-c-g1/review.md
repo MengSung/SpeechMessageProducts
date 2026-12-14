@@ -470,3 +470,10 @@ F12Parent 51／51、組件讀回 12／12、文件 3,382 檔零失敗。外部雙
 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/f12-v2-2153/tests_net48_20261214215422.trx 292／292
 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/c-guard-1214-v22156/tests_net10.0_20261214215709.trx 13／13
 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/plugins/f12/Release/net462/SpeechMessage.Dynamics.F12.Plugins.dll SHA-256 114C35346310C1D62C9099954F8AB8E92CDFDCB766D9CAA4AD1BE516CEBD1E8A，sn -vf 成功，尚未部署。
+
+2026-12-14 22:25 Asia/Taipei (UTC+08:00)｜部署工具後段本機失敗診斷改為有界遮罩回執。局部定向 2／2。
+D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/apply-local-fault-2225/tests_net10.0_20261214222437.trx
+外部雙模型審查因供應商額度不足未完成。
+
+2026-12-14 22:58 Asia/Taipei (UTC+08:00)｜F12 封裝 66／66，外掛 294／294，部署 149／149。CR-A-016 已讀回，G4-4 已交接待核定平台配對，G3-0 46／46。三個測試主體確認零權限。續辦 F12 專用權限、主動作身分分離、獨立時鐘和清理清冊，首次註冊六項實機證據待驗。外部雙模型審查因供應商額度不足未完成。
+D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/wp-reports/GS2-C-請假試用合批與F12前置-20261214.md

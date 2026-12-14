@@ -286,11 +286,9 @@ internal static class F12ParentDeploymentPreflight
         !identity.TypeName.Any(char.IsWhiteSpace) && !identity.TypeName.Any(char.IsControl) &&
         identity.AssemblySha256.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F');
 
-    /// <summary>只接受正式權限系統名稱與主鍵。專用與有效由實際角色證據另驗。</summary>
+    /// <summary>限定外掛使用的專用執行標記，避免以其他業務表讀權替代。正式主鍵與深度由當次 SDK 重驗。</summary>
     private static bool ValidPrivilege(PrivilegeIdentity? privilege) =>
-        privilege is { Name.Length: > 3 and <= 128 } && privilege.Id != Guid.Empty &&
-        privilege.Name.StartsWith("prv", StringComparison.Ordinal) &&
-        privilege.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+        privilege is { Name: "prvReadnew_f12execute" } && privilege.Id != Guid.Empty;
 
     /// <summary>錯誤只輸出固定檢查類別，沒有複製登入、角色、輸入或 SDK 詳情。</summary>
     private static InvalidDataException Invalid(string gate) =>
