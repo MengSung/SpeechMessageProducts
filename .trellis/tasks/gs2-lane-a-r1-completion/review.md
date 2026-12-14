@@ -337,3 +337,5 @@ External dual-model review remains incomplete due to provider quota limits. This
 - G1-2 正式申請核驗欄位 LiveGS2 1／1，舊 RowVersion 重送拒絕及清理回零。
 - G4-2 Published gate LiveGS2 1／1 fail closed。G4-4 唯讀 LiveGS2 1／1 回傳探測 scope 無快照；未核定平台範圍，故不計自有資料閉環。
 - 文件整體說明檢查及 git diff --check 無報告錯誤。外部雙模型審查因供應商額度不足未完成，依使用者指示未呼叫外部模型，未標記審查通過。
+
+2026-12-14 12:02 Asia/Taipei (UTC+08:00)｜依線 C 最新 Published export 對照 G1-3 `new_paymentintent` UserOwned/Audit/Concurrency、應用程式必填欄位、Account Lookup 及兩把 Active key。g201 正式 `D365ActivationIntentStore` LiveGS2 1／1，建立／讀回／舊 RowVersion 拒絕／精確清理零殘留；完整 TRX `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/g1-3-refresh-20261214/tests_net10.0_20261214115948.trx`。另將 CR-A-016 交易守門限為 900 requests，定向離線 8／8，完整 TRX `D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/cr-a016-application-limit-final/tests_net10.0_20261214120101.trx`。文件守門 3,396／0。R2-A-021 已補明 RecordCashAsync 正式寫入未實機驗證，G2-6 狀態不變。依線 C 2026-12-14 10:40／11:37 回執更正 07:51 的 38 個 Lookup 歸屬；A-010 九個及 A-017 三個均 Published，沒有把 38 歸於 A-010。外部雙模型審查因供應商額度不足未完成。兩提交均已逐筆推送並讀回相同 SHA。
