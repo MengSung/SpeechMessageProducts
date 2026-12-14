@@ -1,4 +1,5 @@
 {
+  "d365/schema/cr-b-008-service-receipt.schema.json": "CR-B-008 限 goodshepherd20 的服事邀請事件收據清冊。部署器以當輪結構比對名額、候選與教會關聯、事件唯一鍵及同列新邀請意圖，逐欄驗證 Published。由線 B 在同交易確認名額版次及原事件權威，清冊不含憑證、業務列或派送程式。",
   "d365/schema/lookup-next-20261213/cr-a-010.schema.json": "本檔是 CR-A-010 的保留限定來源複本，供線 C 以 goodshepherd20 同一 Published metadata 執行合批 plan／verify 並維持逐單來源追溯。它不代表新的核定或 Published 狀態，須依原變更單及每輪新匯出重規劃；本次 2026-12-13 線上 plan 0 操作，因此不套用。核對原來源時參考 d365/schema/cr-a-010.schema.json。JSON 僅含 schema 定義，不含業務列、連線或憑證。",
   "d365/schema/lookup-next-20261213/cr-a-011.schema.json": "本檔是 CR-A-011 的保留限定來源複本，供線 C 以 goodshepherd20 同一 Published metadata 執行合批 plan／verify 並維持逐單來源追溯。它不代表新的核定或 Published 狀態，須依原變更單及每輪新匯出重規劃；本次 2026-12-13 線上 plan 0 操作，因此不套用。核對原來源時參考 d365/schema/cr-a-011.schema.json。JSON 僅含 schema 定義，不含業務列、連線或憑證。",
   "d365/schema/lookup-next-20261213/cr-a-012.schema.json": "CR-A-012 G3-4 完整合批來源清冊，逐項包含五個既有／新實體、查閱、欄位與 Active 鍵契約。SchemaChangeOrderBatch 會把此通用來源正規化回專用差勤 scope，確認其操作與 CR-A-012 專用 planner 完全一致後才加上來源編號；每次仍須以 goodshepherd20 fresh Published metadata 重新規劃，JSON 不含業務列、連線或憑證。",
