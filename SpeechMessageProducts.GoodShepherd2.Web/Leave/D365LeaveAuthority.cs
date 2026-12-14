@@ -7,7 +7,8 @@
  * 回呼只組織讀取、CAS 與 Create requests；提交前加入排序後的月份／額度 scope fence，全部 request 以單一
  * ExecuteTransactionRequest 執行。已知 CAS／唯一鍵競爭使用相同原業務鍵重新讀取，不以新識別盲目重送。
  * 使用邊界與維護：不保留 SDK Entity、Actor、教會授權、事件或可變集合至下一次操作；所有讀取都限制於同一教會、
- * 正式主鍵、原 Lookup 及有界結果。缺 Published 欄鍵、未確認假別、未知工作日曆、跨範圍列或超過交易操作上限一律拒絕。
+ * 正式主鍵、原 Lookup 及有界結果。缺 Published 欄鍵、未確認假別、未知工作日曆、跨範圍列或超過 900 個 SDK request 一律拒絕；
+ * 900 是使用者核定的應用程式保守上限，不是 D365 對異質交易容量的證明。
  * F9 外部決定、LINE、排程及日曆網路副作用只寫入同交易 outbox，由提交後 consumer 續送。
  * 資源生命週期與驗證：Host 擁有 IDataverseConnectionManager；本類只借用 GoodShepherd2SchedulingCrmLease，
  * lease helper 會在同步 SDK 操作結束或故障時 fault／Dispose。附件以原鍵及 SHA-256 保存狀態，CRM lease 歸還後才
@@ -43,10 +44,9 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
 {
     private const string Product = "GoodShepherd2";
     private const int TestTenant = 100000001;
-    // 核准最長 366 日案件最多包含 13 個月份 fence、1 個額度 fence、request CAS、F9 receipt、audit、
-    // 366 ledger Create、366 F4 outbox、732 Calendar outbox 及 1 個 F5 outbox，共 1,482 個 SDK requests。
-    // 此為應用程式側有界上限，並不代表 goodshepherd20 Dataverse 已證明接受此交易大小。
-    private const int MaximumSdkOperations = 1482;
+    // 使用者核定最多允許 900 個同交易 SDK request，以保留已實測 1,000 單表操作容量的一成餘裕。
+    // 此應用程式上限不代表異質 ExecuteTransaction 的伺服器容量；366 日候選 1,116 項必須在 SDK 前拒絕，不得拆交易。
+    private const int MaximumSdkOperations = 900;
     private const int MaximumRequestRows = 1024;
     private const int MaximumLedgerRows = 32768;
     private const string ApproveFeature = LeaveApprovalHandler.Feature;
@@ -558,6 +558,25 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
         row.GetAttributeValue<string>("new_subjectid") == requestId.ToString("N") &&
         row.GetAttributeValue<string>("new_approverfeature") == ApproveFeature &&
         row.GetAttributeValue<string>("new_type") == LeaveApprovalHandler.Prefix + version.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// 在固定組織 lease 仍由呼叫端持有時，驗證完整候選交易不超過核定上限，再以單一 ExecuteTransaction 送出。
+    /// </summary>
+    /// <param name="service">目前差勤回呼借用的 SDK 服務；其 lease 仍由 Host 擁有並由外層確定歸還。</param>
+    /// <param name="requests">已完成 Published schema、教會、原案與版本核驗的本次交易候選。</param>
+    /// <exception cref="LeavePersistenceContractException">
+    /// request 數超過 900 或 SDK 回傳型別不符時拒絕；超限不呼叫 SDK、不拆批，避免留下部分業務結果。
+    /// </exception>
+    internal static void ExecuteBoundedTransaction(IOrganizationService service, OrganizationRequestCollection requests)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        ArgumentNullException.ThrowIfNull(requests);
+        if (requests.Count > MaximumSdkOperations) throw ContractGap();
+
+        if (service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false })
+            is not ExecuteTransactionResponse)
+            throw ContractGap();
+    }
 
     /// <summary>固定安全錯誤不包含教會、會友、案件、SDK 輸入或付款／附件內容。</summary>
     private static LeavePersistenceContractException ContractGap() => new();
@@ -1153,11 +1172,8 @@ internal sealed class D365LeaveAuthority : ILeaveAuthority, ILeaveAttachmentUplo
             foreach (var fence in fences.OrderBy(pair => pair.Key, StringComparer.Ordinal))
                 requests.Add(fence.Value);
             foreach (var write in writes) requests.Add(write);
-            if (requests.Count > MaximumSdkOperations)
-                throw ContractGap();
             ct.ThrowIfCancellationRequested();
-            var result = service.Execute(new ExecuteTransactionRequest { Requests = requests, ReturnResponses = false });
-            if (result is not ExecuteTransactionResponse) throw ContractGap();
+            ExecuteBoundedTransaction(service, requests);
             completed = true;
             ClearLocalState();
         }

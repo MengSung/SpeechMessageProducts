@@ -1,10 +1,10 @@
 /*
 檔案整體說明
-G4-2 與 G4-4 的 Published readiness 實機檢查。每案透過安全入口持有單一 goodshepherd20 鎖，
-使用正式 D365 adapter 取得非 AsIfPublished metadata。當必要 Active key 或欄位契約未完整時，
-測試要求 adapter 在業務列寫入前拒絕。案例不建立試用、清理、快照、渠道或付款列，也不呼叫 F4、F5、LINE 或銀行。
-每個 Host 設定、服務容器與 Dataverse lease 僅由案例持有並確定釋放；固定測試教會主鍵只取協作清冊，
-輸出不包含帳戶或連線資訊。這是 readiness 缺口證據，不能冒稱自有表 LiveGS2 寫入／讀回／清理通過。
+目的與定位：G4-2 與 G4-4 的 goodshepherd20 Published readiness 實機測試，依安全測試入口指定工作包執行。
+主要功能與流程：正式 D365 adapter 取得非 AsIfPublished metadata，先驗必要欄位及 Active key，再測 G4-2 缺契約拒絕與 G4-4 核定測試 scope 的唯讀查詢。
+輸入與輸出：輸入只來自測試組織的 Published 結構及協作目錄核定測試教會主鍵；輸出限固定 readiness 結論，不記錄帳戶或連線設定。
+使用邊界與維護：每案持有單一 goodshepherd20 鎖，不建立試用、清理、快照、渠道或付款列，也不呼叫 F4、F5、LINE 或銀行；缺欄鍵時不得執行業務列 I/O。
+資源生命週期與驗證：每個 Host 設定、服務容器與 Dataverse lease 僅由案例持有並在 using 範圍結束時釋放；失敗時 lease 標記故障後歸還。readiness 缺口回執不能冒稱自有表 LiveGS2 寫入／讀回／清理通過。
 */
 using Microsoft.Extensions.DependencyInjection;
 using SpeechMessage.Scheduling;

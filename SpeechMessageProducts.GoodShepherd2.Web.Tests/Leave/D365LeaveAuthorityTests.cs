@@ -3,9 +3,9 @@
  *
  * 目的與定位：保護 G3-4 D365 差勤 authority 的固定 goodshepherd20 連線邊界與 Published schema 先行閘門。
  * 主要流程：使用嚴格 IOrganizationService、固定 WhoAmI、合成 metadata、短期 Dataverse lease 與取消 token，
- * 驅動真實 D365LeaveAuthority，並直接驗證 Lookup 雙端關聯投影；保護 schema 不符及預先取消時的最早拒絕邊界。
- * 使用邊界與不變條件：不連線 D365、不讀 User Secrets／機器環境、不呼叫 F9／F4／F5、不提交 ExecuteTransaction，
- * 並確認未呼叫業務 Account／案件資料讀取。測試組織識別只使用 goodshepherd20 核定常數。
+ * 驅動真實 D365LeaveAuthority，並直接驗證 Lookup 雙端關聯投影及交易容量邊界；保護 schema 不符、預先取消與超限 request 的拒絕時序。
+ * 使用邊界與不變條件：不連線 D365、不讀 User Secrets／機器環境、不呼叫 F9／F4／F5；所有 ExecuteTransaction 僅交給合成 SDK mock，
+ * 不提交真實資料。測試組織識別只使用 goodshepherd20 核定常數。
  * 故障注入與資源生命週期：錯誤 Account ownership、多目標 Lookup、缺失／重複／端點或正式關聯 ID 不符／級聯漂移 metadata 使 gate 拒絕；
  * 預先取消必須在 Acquire 前退出。
  * 每例自行擁有 strict SDK、lease 與 manager，決定性斷言涵蓋 callback 零次、MarkFaulted／Dispose 次數及零業務 I/O。
@@ -82,6 +82,46 @@ public sealed class D365LeaveAuthorityTests
         service.Verify(value => value.Execute(It.IsAny<OrganizationRequest>()), Times.Never);
         lease.Verify(value => value.MarkFaulted(), Times.Never);
         lease.Verify(value => value.Dispose(), Times.Never);
+    }
+
+    /// <summary>超過核定上限的交易必須在 IOrganizationService.Execute 前被拒絕，且不可拆分後提交。</summary>
+    [Theory]
+    [InlineData(901)]
+    [InlineData(1116)]
+    public void ExecuteBoundedTransaction_Over900_RejectsBeforeSdkCall(int requestCount)
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        var requests = CreateCreateRequests(requestCount);
+
+        Assert.Throws<LeavePersistenceContractException>(() =>
+            D365LeaveAuthority.ExecuteBoundedTransaction(service.Object, requests));
+
+        service.Verify(value => value.Execute(It.IsAny<OrganizationRequest>()), Times.Never);
+    }
+
+    /// <summary>恰好 900 個 request 保持為唯一一筆原子交易，且只呼叫合成 SDK 一次。</summary>
+    [Fact]
+    public void ExecuteBoundedTransaction_At900_SubmitsExactlyOneAtomicRequest()
+    {
+        var service = new Mock<IOrganizationService>(MockBehavior.Strict);
+        service.Setup(value => value.Execute(It.Is<ExecuteTransactionRequest>(request =>
+                request.Requests.Count == 900 && request.ReturnResponses == false)))
+            .Returns(new ExecuteTransactionResponse());
+        var requests = CreateCreateRequests(900);
+
+        D365LeaveAuthority.ExecuteBoundedTransaction(service.Object, requests);
+
+        service.Verify(value => value.Execute(It.Is<ExecuteTransactionRequest>(request =>
+            request.Requests.Count == 900 && request.ReturnResponses == false)), Times.Once);
+    }
+
+    /// <summary>建立逐一擁有的合成 Create request，僅供容量守門測試且不接觸外部服務。</summary>
+    private static OrganizationRequestCollection CreateCreateRequests(int count)
+    {
+        var requests = new OrganizationRequestCollection();
+        for (var index = 0; index < count; index++)
+            requests.Add(new CreateRequest { Target = new Entity("account") { ["name"] = $"合成-{index}" } });
+        return requests;
     }
 
     /// <summary>子端 ManyToOne 與參照端 OneToMany 同時具有相同正式關聯身份時才接受明訂刪除限制。</summary>
