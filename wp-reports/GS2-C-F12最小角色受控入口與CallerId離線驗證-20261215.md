@@ -91,3 +91,14 @@
 `ReadUserRoleIds` 現在對 `systemuserroles` 的 `systemuserid`／`roleid` 欄位接受有效 Guid 或符合預期 logical name 的 EntityReference，並保留主體相符、非空 ID、結果有界及無重複角色等拒絕條件。固定失敗角色清冊新增本次讀回的 RoleId `3df8cf1c-dcf9-4bdf-9af4-6d161a701d8f` 與根 BU `f49a8529-c541-e611-babc-00155d006408`；回收仍要求精確名稱、業務單位及執行者唯一指派核對，不以名稱廣泛搜尋刪除。
 
 共用安全測試入口 Release 定向執行 `F12MinimalRoleGrantTests` 18／18 通過、0 失敗、0 略過，TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-guid-lookup-cleanup-20261215\tests_net10.0_20261215054538.trx`，SHA-256 `9AC95CA40CBEA9A8802574BC568E4A71A6CA8B7770A8853C6BD0310235B4F694`。文件說明守門檢查 3,434 檔、0 失敗。這些結果為離線／合成 SDK 驗證；真實角色尚待新的 goodshepherd20 通知窗口精確回收與 Published 無殘留讀回。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 05:56 Asia/Taipei (UTC+08:00)｜失敗角色精確回收及獨立零殘留讀回
+
+已公告並持有 `C:\ProgramData\SpeechMessage\lanes\gs2\test-env-d365.lock` 的 goodshepherd20 窗口中，`rollback-f12-failed-role` 僅按清冊核對固定 RoleId `3df8cf1c-dcf9-4bdf-9af4-6d161a701d8f`、角色名稱與根 BU，並確認唯一既有關聯屬執行者後執行精確回收。命令 exit=0，受限回收回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-055314.json`，SHA-256 `07DD39E5D556A0DF2E25D8082AE0E376DD7F61D5B5817B72E2EA3424833D8F98`，狀態 `verified-zero-residual`。
+
+隨後執行獨立唯讀 `inspect-f12-principals`，exit=0。清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-055500.json`，SHA-256 `900A38E46E7EA8518406620901DCDE5D62D9F56222B44425BB6050501FCE7548`。指定執行者、操作者、拒絕者的直接角色數均為零，三者有效 F12 privilege 數均為零，失敗 RoleId 不存在。窗口於 05:56 結束，鎖已移除並通知 A、B。此回收不等於首次角色授權或父 Action 註冊通過。
+## 2026-12-15 06:00 Asia/Taipei (UTC+08:00)｜第二次最小角色嘗試已回滾及診斷細分
+
+05:57 在獨立公告窗口重試最小角色授權與 CallerId 驗證，grant receipt `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-055700.json` SHA-256 `B35DA1D6ABD38E245CEE32C3206DDFD090B5A50BB778630733AB39727B4F8886`。失敗階段 `readback-denied-role`，CLI 補償成功，receipt 為 `failed-rolled-back-or-readonly`。06:00 獨立唯讀清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-060000.json` SHA-256 `57CD184A14E806BD84FC687D8447B606EC64D0C7C88B603D2682204BCA1BA0C3` 確認三主體直接角色與有效 F12 權限皆為零，該次角色不存在。窗口已結束並釋放鎖。
+
+因原 receipt 的最終驗證條件共用相同錯誤訊息，本地修正把 role privilege、三方 effective privilege 與三方 role assignment 最終檢查拆成具名拒絕原因；遇未知 Lookup 型別時只記錄屬性名與有界型別名稱，不記錄識別值。新增拒絕者有效權限漂移及未知 SDK Lookup 故障注入，驗證診斷及完整補償。共用安全入口定向 Release 20／20 通過、0 失敗、0 略過，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-lookup-shape-final-20261215\tests_net10.0_20261215060517.trx`，SHA-256 `B0699423C54E0416A3E00B80C2F90A5BF8C9F6A632A804313CED6B340E19D7C3`。外部雙模型審查因供應商額度不足未完成。

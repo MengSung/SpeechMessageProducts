@@ -11,6 +11,7 @@
  * 單一 privilege 與本次新角色；另注入取消訊號與已存在同名角色，確認取消時仍完成回收、既有角色不被採用。
  * 固定失敗角色複本的補救測試另驗證全使用者關聯先盤點、僅移除指定執行者及四個精確角色識別。
  * 角色關聯讀回測試分別注入 SDK 可能回傳的 Guid 與 EntityReference Lookup，確認兩者都維持主體／角色 ID 驗證。
+ * 拒絕者有效權限於建立角色後變成非零時，測試要求受限診斷精確標示條件，並驗證補償回到零殘留。
  * 另注入權限替換的 Dataverse fault，確認原錯誤階段／request 診斷與有界本文投影可讀，且角色資料仍精確回滾。
  * 這些合成斷言不代表 D365 9.1 實機寫入已通過。
  */
@@ -81,6 +82,21 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Contains(grant.RoleId, service.UserRoles[Executor]);
         Assert.Contains(grant.RoleId, service.UserRoles[Operator]);
         Assert.Empty(service.UserRoles[Denied]);
+    }
+
+    /// <summary>指派回讀遇未知 SDK Lookup 表示時輸出無個資型別診斷，並精確回滾已提交的寫入。</summary>
+    [Fact]
+    public void Apply_RollsBackWhenAssignmentLookupShapeIsUnexpected()
+    {
+        var service = new GrantService { UnexpectedAssignmentLookupType = true };
+
+        var failure = Assert.Throws<InvalidDataException>(() => F12MinimalRoleGrant.Apply(service, default));
+
+        Assert.Contains("lookup-systemuserid-type-String", failure.Message, StringComparison.Ordinal);
+        Assert.True(service.WriteCalls > 0);
+        Assert.Empty(service.Roles);
+        Assert.Empty(service.RolePrivileges);
+        Assert.All(service.UserRoles.Values, Assert.Empty);
     }
 
     /// <summary>新角色若帶有平台預設權限，必須只取代本次新角色的完整權限集合為 F12 Read。</summary>
@@ -173,6 +189,20 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Empty(service.RolePrivileges);
         Assert.All(service.UserRoles.Values, Assert.Empty);
         Assert.Equal(0, service.WriteCallsToDenied);
+    }
+
+    /// <summary>拒絕者有效 F12 權限讀回非零時，診斷需指出確切條件並回收本次角色與所有指派。</summary>
+    [Fact]
+    public void Apply_ReportsDeniedEffectivePrivilegeAndRollsBack()
+    {
+        var service = new GrantService { DeniedGetsF12AfterRoleCreated = true };
+
+        var failure = Assert.Throws<InvalidDataException>(() => F12MinimalRoleGrant.Apply(service, default));
+
+        Assert.Contains("denied-effective-privilege-present", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(service.Roles);
+        Assert.Empty(service.RolePrivileges);
+        Assert.All(service.UserRoles.Values, Assert.Empty);
     }
 
     /// <summary>CallerId 探測正常回傳後會清空身分，避免下一個 SDK 呼叫沿用被測主體。</summary>
@@ -319,6 +349,8 @@ public sealed class F12MinimalRoleGrantTests
         internal bool NewRoleHasDefaultPrivileges { get; init; }
         internal bool FailReplacePrivileges { get; init; }
         internal bool AssignmentLookupsAreGuids { get; init; }
+        internal bool UnexpectedAssignmentLookupType { get; set; }
+        internal bool DeniedGetsF12AfterRoleCreated { get; init; }
         internal bool ReplacePrivilegesCalled { get; private set; }
         internal CancellationTokenSource? CancellationToTrigger { get; init; }
         internal Dictionary<Guid, Entity> Roles { get; } = [];
@@ -377,7 +409,8 @@ public sealed class F12MinimalRoleGrantTests
             {
                 if (!users.TryGetValue(effective.UserId, out var effectiveUser)) throw new InvalidOperationException();
                 var rolePrivileges = UserRoles[effective.UserId].SelectMany(roleId => RolePrivileges[roleId]).ToList();
-                if (ExistingGrant && effective.UserId == Denied || effectiveUser.GetAttributeValue<bool>("_test_f12grant"))
+                if (ExistingGrant && effective.UserId == Denied || effectiveUser.GetAttributeValue<bool>("_test_f12grant") ||
+                    DeniedGetsF12AfterRoleCreated && effective.UserId == Denied && Roles.Count > 0)
                     rolePrivileges.Add(new RolePrivilege { PrivilegeId = Privilege, Depth = PrivilegeDepth.Global });
                 var response = new RetrieveUserPrivilegesResponse();
                 response.Results["RolePrivileges"] = rolePrivileges.ToArray();
@@ -570,11 +603,17 @@ public sealed class F12MinimalRoleGrantTests
             }
             var userId = query.Criteria.Conditions.Single(condition => condition.AttributeName == "systemuserid")
                 .Values.Single() is Guid id ? id : throw new InvalidOperationException();
-            return new EntityCollection(UserRoles[userId].Select(roleId => new Entity("systemuserroles")
+            var assignments = UserRoles[userId].Select(roleId => new Entity("systemuserroles")
             {
                 ["systemuserid"] = AssignmentLookupsAreGuids ? userId : new EntityReference("systemuser", userId),
                 ["roleid"] = AssignmentLookupsAreGuids ? roleId : new EntityReference("role", roleId)
-            }).ToArray());
+            }).ToArray();
+            if (UnexpectedAssignmentLookupType && assignments.Length > 0)
+            {
+                UnexpectedAssignmentLookupType = false;
+                assignments[0]["systemuserid"] = "unexpected-sdk-shape";
+            }
+            return new EntityCollection(assignments);
         }
 
         /// <summary>建立只供失敗回收案例使用的既知角色複本與唯一 F12 權限。</summary>
