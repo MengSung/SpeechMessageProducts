@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-14T10:59:00+08:00',
+  lastUpdated: '2026-12-14T11:12:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -26,6 +26,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '完成（自動測試通過）（縮減）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: 'f805e53cad1b8715565925e603c673d833d5b17d', pending: '2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜G5-0 已發布重播具名 4／4。53 項計數涵蓋 1 個測試教會與 40 張零筆業務表，12 張及問卷三表仍未核驗。M5 待補，D12 未核准。見 R2-A-031、033。', report: 'wp-reports/GS2-G5-2-轉正式準備清單.md' }
   },
   log: [
+    '2026-12-14 11:12 Asia/Taipei (UTC+08:00)｜更正 G2-6 進度列 commit 為重基後程式提交 50f8a2cbc；程式與 LiveGS2 結果未改。',
     '2026-12-14 10:05 Asia/Taipei (UTC+08:00)｜G1-2 正式申請核驗 adapter 寫入／舊版本拒絕／讀回／精確清理通過 1／1；完整回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-a-lock-20261214/refresh/G1-2-D365/tests_net10.0_20261214092558.trx。',
     '2026-12-14 10:05 Asia/Taipei (UTC+08:00)｜G4-3 正式 quota adapter 建立並清除本輪月份及預扣，讀回同事件原列，LiveGS2 1／1；完整回執 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-a-lock-20261214/refresh/G4-3/tests_net10.0_20261214092527.trx。',
     '2026-12-14 10:05 Asia/Taipei (UTC+08:00)｜G3-4 CR-A-016 容量測試確認 1000 同表 Create 成功、1001 與 1116 遭拒並零殘留；另列 GS2-A-CR016-CAPACITY-001 待核定，未拆解原子交易。',
