@@ -9,11 +9,13 @@
  * 使用邊界與隔離：命令不接受帳號、組織或 privilege 識別輸入，不建立使用者、不授權拒絕者、不連接
  * 其他組織。寫入前由線 C 在協作檔公告窗口，窗口外不得執行。身分、角色和組織 GUID 只落在受限回執。
  * 生命週期與失敗：單一 SDK 租約由命令持有；CallerId 在每個子探測後重設為空。角色 helper 負責已提交
- * 角色／權限／關聯的補償清理。執行失敗時回執保留 pending 狀態或錯誤型別，不能自動重送。
+ * 角色／權限／關聯的補償清理。執行失敗時，ACL 封閉回執保留有界作業階段、request 類型與巢狀平台 fault；
+ * 一般終端只顯示固定錯誤型別摘要，不能自動重送。
  * 驗證：合成部署測試檢查錯組織、錯路徑、缺少窗口確認、caller probe 次序、CallerId 清除及拒絕者授權
  * 失敗時的零殘留。離線測試不代表 goodshepherd20 已完成指派或正式 F12 已啟用。
  */
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -82,6 +84,7 @@ internal static partial class DeploymentCli
                         organization = "goodshepherd20",
                         failureType = failure.GetType().Name,
                         failureHResult = failure.HResult,
+                        diagnostic = CreateF12FailureDiagnostic(failure),
                         retry = "先以唯讀盤點及原始日誌完成對帳，不得直接重試。",
                         observedUtc = DateTimeOffset.UtcNow
                     });
@@ -223,6 +226,61 @@ internal static partial class DeploymentCli
     /// <summary>受限故障回執保留有界原始平台診斷，避免一般輸出暴露錯誤內容。</summary>
     private static string? BoundFaultText(string? value, int maximumLength) =>
         value is null ? null : value.Length <= maximumLength ? value : value[..maximumLength];
+
+    /// <summary>將巢狀例外轉為有界摘要，僅供已驗證 ACL 的受限回執保存平台 fault 本文。</summary>
+    /// <param name="failure">本次角色授權或補償失敗的原始例外。</param>
+    /// <returns>最多八個例外節點及固定作業階段／request 類型，不含密碼或憑證。</returns>
+    internal static object CreateF12FailureDiagnostic(Exception failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        string? operation = null;
+        string? requestType = null;
+        var pending = new Stack<object>();
+        var faults = new List<object>(8);
+        pending.Push(failure);
+        while (pending.Count > 0 && faults.Count < 8)
+        {
+            var current = pending.Pop();
+            if (current is Exception exception)
+            {
+                operation ??= ReadFailureContext(exception, Schema.F12MinimalRoleGrant.FailureOperationDataKey);
+                requestType ??= ReadFailureContext(exception, Schema.F12MinimalRoleGrant.FailureRequestTypeDataKey);
+                var platform = exception is FaultException<OrganizationServiceFault> fault ? fault.Detail : null;
+                faults.Add(new
+                {
+                    type = exception.GetType().FullName,
+                    hResult = exception.HResult,
+                    errorCode = platform?.ErrorCode,
+                    message = BoundFaultText(platform?.Message ?? exception.Message, 4_096),
+                    traceText = BoundFaultText(platform?.TraceText, 8_192)
+                });
+                if (platform?.InnerFault is not null) pending.Push(platform.InnerFault);
+                if (exception is AggregateException aggregate)
+                {
+                    for (var index = aggregate.InnerExceptions.Count - 1; index >= 0; index--)
+                        pending.Push(aggregate.InnerExceptions[index]);
+                }
+                else if (exception.InnerException is not null) pending.Push(exception.InnerException);
+            }
+            else if (current is OrganizationServiceFault platformFault)
+            {
+                faults.Add(new
+                {
+                    type = nameof(OrganizationServiceFault),
+                    hResult = (int?)null,
+                    errorCode = (int?)platformFault.ErrorCode,
+                    message = BoundFaultText(platformFault.Message, 4_096),
+                    traceText = BoundFaultText(platformFault.TraceText, 8_192)
+                });
+                if (platformFault.InnerFault is not null) pending.Push(platformFault.InnerFault);
+            }
+        }
+        return new { operation, requestType, errors = faults };
+    }
+
+    /// <summary>只讀取 helper 寫入的固定診斷鍵，拒絕任意物件轉字串或輸出。</summary>
+    private static string? ReadFailureContext(Exception exception, string key) =>
+        exception.Data[key] is string value ? BoundFaultText(value, 128) : null;
 
     /// <summary>以固定主體 CallerId 執行單次唯讀權限探測，任何返回路徑都將 client 身分重設為空。</summary>
     internal static bool ProbeF12ReadAsCaller(Guid callerId, Func<Guid> getCallerId,

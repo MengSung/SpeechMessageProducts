@@ -10,6 +10,7 @@
  * 故障注入與決定性斷言：注入第二個角色關聯已提交後拋出 FaultException，確認補償移除兩個主體關聯、
  * 單一 privilege 與本次新角色；另注入取消訊號與已存在同名角色，確認取消時仍完成回收、既有角色不被採用。
  * 固定失敗角色複本的補救測試另驗證全使用者關聯先盤點、僅移除指定執行者及三個精確角色識別。
+ * 另注入權限替換的 Dataverse fault，確認原錯誤階段／request 診斷與有界本文投影可讀，且角色資料仍精確回滾。
  * 這些合成斷言不代表 D365 9.1 實機寫入已通過。
  */
 using System;
@@ -77,6 +78,35 @@ public sealed class F12MinimalRoleGrantTests
         Assert.Single(service.RolePrivileges[grant.RoleId]);
         Assert.Equal(Privilege, service.RolePrivileges[grant.RoleId].Single().PrivilegeId);
         Assert.Equal(PrivilegeDepth.Global, service.RolePrivileges[grant.RoleId].Single().Depth);
+    }
+
+    /// <summary>權限替換 fault 需保留原始平台錯誤、定位 request，有界保存本文並回滾本次角色資源。</summary>
+    [Fact]
+    public void Apply_PreservesBoundedPrivilegeFaultDiagnosticAndRollsBack()
+    {
+        var service = new GrantService { NewRoleHasDefaultPrivileges = true, FailReplacePrivileges = true };
+        var failure = Assert.Throws<System.ServiceModel.FaultException<OrganizationServiceFault>>(
+            () => F12MinimalRoleGrant.Apply(service, default));
+
+        Assert.Equal("replace-role-privileges", failure.Data[F12MinimalRoleGrant.FailureOperationDataKey]);
+        Assert.Equal(nameof(ReplacePrivilegesRoleRequest), failure.Data[F12MinimalRoleGrant.FailureRequestTypeDataKey]);
+        var diagnostic = System.Text.Json.JsonSerializer.SerializeToElement(
+            DeploymentCli.CreateF12FailureDiagnostic(failure));
+        Assert.Equal("replace-role-privileges", diagnostic.GetProperty("operation").GetString());
+        Assert.Equal(nameof(ReplacePrivilegesRoleRequest), diagnostic.GetProperty("requestType").GetString());
+        var error = Assert.Single(diagnostic.GetProperty("errors").EnumerateArray());
+        Assert.Equal(-2147220891, error.GetProperty("errorCode").GetInt32());
+        Assert.Equal(4_096, error.GetProperty("message").GetString()!.Length);
+        Assert.Equal(8_192, error.GetProperty("traceText").GetString()!.Length);
+        var expanded = new AggregateException(new Exception[] { failure }.Concat(
+            Enumerable.Range(0, 12).Select(_ => new InvalidOperationException("bounded nested fault"))));
+        var bounded = System.Text.Json.JsonSerializer.SerializeToElement(
+            DeploymentCli.CreateF12FailureDiagnostic(expanded));
+        Assert.Equal(8, bounded.GetProperty("errors").GetArrayLength());
+        Assert.Empty(service.Roles);
+        Assert.Empty(service.RolePrivileges);
+        Assert.All(service.UserRoles.Values, Assert.Empty);
+        Assert.Equal(0, service.WriteCallsToDenied);
     }
 
     /// <summary>補救只回收 fresh readback 中預先核對的三個角色複本及唯一執行者關聯。</summary>
@@ -270,6 +300,7 @@ public sealed class F12MinimalRoleGrantTests
         internal bool ExistingNamedRole { get; init; }
         internal bool ConcurrentNamedRoleAfterCreate { get; init; }
         internal bool NewRoleHasDefaultPrivileges { get; init; }
+        internal bool FailReplacePrivileges { get; init; }
         internal bool ReplacePrivilegesCalled { get; private set; }
         internal CancellationTokenSource? CancellationToTrigger { get; init; }
         internal Dictionary<Guid, Entity> Roles { get; } = [];
@@ -351,6 +382,14 @@ public sealed class F12MinimalRoleGrantTests
             {
                 WriteCalls++;
                 if (!RolePrivileges.TryGetValue(replace.RoleId, out var privileges)) throw new InvalidOperationException();
+                if (FailReplacePrivileges)
+                    throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault
+                        {
+                            ErrorCode = -2147220891,
+                            Message = new string('m', 5_000),
+                            TraceText = new string('t', 9_000)
+                        }, "Injected privilege replacement failure.");
                 privileges.Clear();
                 privileges.AddRange(replace.Privileges);
                 ReplacePrivilegesCalled = true;

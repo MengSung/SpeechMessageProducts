@@ -68,3 +68,12 @@
 經 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 串行定向離線重跑：F12ParentV2PluginTests 5／5，TRX `artifacts/test-results/f12-v2-package-recheck-20261215/F12ParentV2PluginTests/tests_net48_20261215045246.trx` SHA-256 `0A163A4369CD067D6C222059B55D5CA97547190D5045475E8664EEB5E3F266BA`；F12RuntimeEvidenceTests 20／20，TRX `artifacts/test-results/f12-v2-package-recheck-20261215/F12RuntimeEvidenceTests/tests_net48_20261215045253.trx` SHA-256 `D8550BB6103C05C8DC2D3EE2FEC3B973B24A62624289F40E92D569874D4D777B`；F12WindowsClockTests 10／10，TRX `artifacts/test-results/f12-v2-package-recheck-20261215/F12WindowsClockTests/tests_net48_20261215045301.trx` SHA-256 `07FB7A647AD704D26419E0B0952D7B2F82E5FDDB5D4264916EAF571C6E095CC9`。三案皆套用七類 02 §4 排除，零失敗、零略過。
 
 以上為離線簽署與測試回執，沒有註冊／發布父 Action 或執行 D365 寫入。`F12ParentV2Plugin` 仍建立沒有 `IF12RuntimeAuthority` 的 `F12RuntimeEvidence`，故正式執行保持 fail closed。仍須實作可由伺服器權威資料證明的 runtime provider 與受控註冊／回滾入口，並取得六項首次註冊證據。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-15 05:33 Asia/Taipei (UTC+08:00)｜F12 角色失敗診斷補強
+
+之前兩次角色寫入均已按既有流程回滾或精確清理，04:41 唯讀 inventory 確認三主體直接角色與有效 F12 權限均為零。本次離線修正讓 `F12MinimalRoleGrant.Apply` 在每次角色建立、權限操作、主體指派、CallerId 探測、回讀與回滾前保存固定的作業階段和 SDK request 類型；失敗時附在原始例外，不替換型別。
+
+受限 grant receipt 現可保存最多八個巢狀例外節點，每筆訊息最多 4,096 字元、trace 最多 8,192 字元，並含 error code、HResult、作業階段和 request 類型。一般終端仍只顯示固定型別摘要，共用 Exception.log 只記外層型別／HResult／堆疊符號。新增合成 ReplacePrivilegesRoleRequest Dataverse fault，證明原 fault 可定位、本文有界、角色／權限／關聯完全回滾且拒絕者零權限。
+
+驗證：部署專案完整串行 Release 4,468 通過、52 略過、0 失敗，略過未列通過。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-fault-diagnostic-final-20261215\tests_net10.0_20261215053244.trx`，SHA-256 `F264C50B6C18FD0C0E0C8645253CBC8AC2823EBD2516321BCEBD2FEA74A94FE4`。`tools/RepoQuality/check_file_documentation.py` 檢查 3,434 檔、0 失敗；三個修改 C# 檔為 UTF-8 無 BOM、CRLF、末尾 CRLF；`git diff --check` 通過。
+
+未連線或寫入 D365，未註冊或啟用父 Action。下一步先以受限 grant CLI 在新公告的 goodshepherd20 寫入窗口重試一次角色指派，依 receipt 的 operation/request/fault 診斷結果決定後續；每次失敗先唯讀對帳，不盲目重送。F12 父 Action 正式 runtime authority、註冊／回滾 CLI 與六項首次註冊證據仍未完成，功能維持 fail closed。外部雙模型審查因供應商額度不足未完成。
