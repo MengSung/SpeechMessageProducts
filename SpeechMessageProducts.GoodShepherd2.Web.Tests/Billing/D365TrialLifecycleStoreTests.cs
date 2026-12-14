@@ -35,7 +35,7 @@ using Xunit;
 namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 
 /// <summary>確認未發布的 G4-2 中繼資料在任何業務資料列 I/O 前封閉四個 Core port。</summary>
-public sealed class D365TrialLifecycleStoreTests
+public sealed partial class D365TrialLifecycleStoreTests
 {
     private static readonly (string Child, string Attribute, string Parent)[] LookupRequirements =
     [
@@ -179,7 +179,7 @@ public sealed class D365TrialLifecycleStoreTests
         scenario.Manager.Verify(m => m.Acquire(It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    /// <summary>四個 authority 的十二個方法都必須核對六張生命週期表與兩個 Lookup 目標，再拒絕未發布的業務契約。</summary>
+    /// <summary>十二個方法都要核對六表與兩個查閱目標。未開放的方法及試用主鍵不符的異常紀錄都應在業務查詢前拒絕。</summary>
     [Fact]
     public async Task EveryAuthorityMethod_ValidatesAllPublishedMetadataThenFailsClosed()
     {
