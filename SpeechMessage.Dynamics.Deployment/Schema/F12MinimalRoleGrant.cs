@@ -11,6 +11,8 @@
  * goodshepherd20 查詢取得。角色只讀取 OrganizationOwned 的 F12 權限標記表，不授予其他實體權限。
  * 生命週期與失敗處理：SDK 服務由外層單次租約擁有，本型別不快取、不保留背景工作。任何新增／指派後
  * 的不一致都按本次已知識別反向移除指派、權限與新角色；回滾也失敗時保留兩項原始例外供上層診斷。
+ * 對 2026-12-15 的特定失敗嘗試，額外受限回收方法只辨識三筆固定 RoleId/BU，先確認所有直接指派
+ * 僅屬固定執行者，再依序移除關聯、角色並讀回零殘留；不按名稱廣泛刪除或碰觸其他角色。
  * 驗證方式：部署測試以合成 IOrganizationService 注入錯組織、權限漂移、拒絕者授權、回讀不完整及中途
  * SDK fault，斷言首寫前拒絕、成功時僅一項權限、拒絕者零權限，以及失敗後資源與資料狀態回到基線。
  */
@@ -34,6 +36,12 @@ internal static class F12MinimalRoleGrant
     internal const string RoleAssignmentRelationship = "systemuserroles_association";
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly Guid AdministratorRoleTemplateId = new("627090ff-40a3-4053-8790-584edc5be201");
+    private static readonly FailedRoleCopy[] FailedAttemptRoleCopies =
+    [
+        new(Guid.Parse("299f2612-72a7-49c1-8a94-17cd14eceb52"), Guid.Parse("f49a8529-c541-e611-babc-00155d006408")),
+        new(Guid.Parse("65801270-590a-400d-bba3-625460c4b7be"), Guid.Parse("b74e970c-4f34-e711-80d6-00155d00640b")),
+        new(Guid.Parse("1b88d1f6-4a21-41a7-a801-e0bee094e87f"), Guid.Parse("45c65cc2-b361-ea11-8113-00155d006601"))
+    ];
 
     /// <summary>成功讀回後的受限回執資料，不含密碼或其他憑證。</summary>
     /// <param name="RoleId">本次新建的專用角色識別。</param>
@@ -178,6 +186,141 @@ internal static class F12MinimalRoleGrant
         };
         Rollback(service, attempt, grant.BusinessUnitId, CancellationToken.None);
     }
+
+    /// <summary>回收 03:48 失敗嘗試建立的三筆精確角色複本，並只移除核定執行者的本次關聯。</summary>
+    /// <param name="service">仍由呼叫端獨占持有的 goodshepherd20 SDK 服務。</param>
+    /// <param name="ct">呼叫端取消訊號，補償執行由呼叫端提供不可取消 token。</param>
+    /// <returns>本次精確移除的角色識別。</returns>
+    internal static Guid[] RollbackFailedRoleCopies(IOrganizationService service, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        RequireOrganization(service, ct);
+        var expected = FailedAttemptRoleCopies.ToDictionary(item => item.RoleId);
+        var roleQuery = new QueryExpression("role")
+        {
+            ColumnSet = new ColumnSet("roleid", "name", "businessunitid"),
+            TopCount = expected.Count + 1
+        };
+        roleQuery.Criteria.AddCondition("roleid", ConditionOperator.In,
+            expected.Keys.Cast<object>().ToArray());
+        ct.ThrowIfCancellationRequested();
+        var roleRows = service.RetrieveMultiple(roleQuery);
+        if (roleRows.MoreRecords || roleRows.Entities.Count > expected.Count)
+            throw Invalid("failed-role-count");
+        foreach (var row in roleRows.Entities)
+        {
+            if (row.Id == Guid.Empty || row.GetAttributeValue<Guid>("roleid") != row.Id)
+                throw Invalid("failed-role-id");
+            if (!expected.TryGetValue(row.Id, out var copy))
+                throw Invalid("failed-role-not-owned");
+            if (row.GetAttributeValue<string>("name") != RoleName)
+                throw Invalid("failed-role-name");
+            if (row.GetAttributeValue<EntityReference>("businessunitid") is not
+                    { LogicalName: "businessunit" } businessUnit || businessUnit.Id != copy.BusinessUnitId)
+                throw Invalid("failed-role-business-unit");
+        }
+        if (roleRows.Entities.Select(row => row.Id).Distinct().Count() != roleRows.Entities.Count)
+            throw Invalid("failed-role-duplicate");
+
+        var existingIds = roleRows.Entities.Select(row => row.Id).ToHashSet();
+        if (existingIds.Count == 0)
+        {
+            if (ReadFailedRoleAssignments(service, ct).Count != 0)
+                throw Invalid();
+            return [];
+        }
+        var assignmentQuery = new QueryExpression("systemuserroles")
+        {
+            ColumnSet = new ColumnSet("roleid", "systemuserid"),
+            TopCount = 16
+        };
+        assignmentQuery.Criteria.AddCondition("roleid", ConditionOperator.In,
+            expected.Keys.Cast<object>().ToArray());
+        ct.ThrowIfCancellationRequested();
+        var assignments = service.RetrieveMultiple(assignmentQuery);
+        if (assignments.MoreRecords || assignments.Entities.Count > 15)
+            throw Invalid();
+        var assignedRoles = new HashSet<Guid>();
+        foreach (var row in assignments.Entities)
+        {
+            var roleId = ReadRoleReferenceId(row, "roleid", "role");
+            var userId = ReadRoleReferenceId(row, "systemuserid", "systemuser");
+            if (!expected.ContainsKey(roleId) || userId != Guid.Parse("189ac788-bcf7-f111-8cd5-00155d007916") ||
+                !assignedRoles.Add(roleId))
+                throw Invalid();
+        }
+
+        foreach (var copy in FailedAttemptRoleCopies.Where(item => existingIds.Contains(item.RoleId)))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (assignedRoles.Contains(copy.RoleId))
+                service.Disassociate("systemuser", Guid.Parse("189ac788-bcf7-f111-8cd5-00155d007916"),
+                    new Relationship(RoleAssignmentRelationship),
+                    new EntityReferenceCollection { new("role", copy.RoleId) });
+        }
+
+        foreach (var copy in FailedAttemptRoleCopies.Where(item => existingIds.Contains(item.RoleId))
+                     .OrderBy(item => item.BusinessUnitId == Guid.Parse("f49a8529-c541-e611-babc-00155d006408")))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ReadFailedRoleCopy(service, copy, ct) is not null)
+                service.Delete("role", copy.RoleId);
+        }
+
+        if (FailedAttemptRoleCopies.Any(copy => ReadFailedRoleCopy(service, copy, CancellationToken.None) is not null) ||
+            ReadFailedRoleAssignments(service, ct).Count != 0)
+            throw Invalid();
+        return existingIds.Order().ToArray();
+    }
+
+    /// <summary>讀回預先列明的失敗角色複本，僅接受原名稱及原業務單位，回覆遺失後可安全續清。</summary>
+    private static Entity? ReadFailedRoleCopy(IOrganizationService service, FailedRoleCopy copy, CancellationToken ct)
+    {
+        var query = new QueryExpression("role")
+        {
+            ColumnSet = new ColumnSet("roleid", "name", "businessunitid"),
+            TopCount = 2
+        };
+        query.Criteria.AddCondition("roleid", ConditionOperator.Equal, copy.RoleId);
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        if (rows.MoreRecords || rows.Entities.Count > 1)
+            throw Invalid();
+        if (rows.Entities.Count == 0)
+            return null;
+        var row = rows.Entities[0];
+        return row.Id == copy.RoleId && row.GetAttributeValue<Guid>("roleid") == copy.RoleId &&
+            row.GetAttributeValue<string>("name") == RoleName &&
+            row.GetAttributeValue<EntityReference>("businessunitid") is
+                { LogicalName: "businessunit" } unit && unit.Id == copy.BusinessUnitId
+            ? row : throw Invalid();
+    }
+
+    /// <summary>最後確認三個失敗角色識別均無直接使用者關聯。</summary>
+    private static List<Entity> ReadFailedRoleAssignments(IOrganizationService service, CancellationToken ct)
+    {
+        var query = new QueryExpression("systemuserroles")
+        {
+            ColumnSet = new ColumnSet("roleid", "systemuserid"),
+            TopCount = 16
+        };
+        query.Criteria.AddCondition("roleid", ConditionOperator.In,
+            FailedAttemptRoleCopies.Select(item => (object)item.RoleId).ToArray());
+        ct.ThrowIfCancellationRequested();
+        var rows = service.RetrieveMultiple(query);
+        if (rows.MoreRecords || rows.Entities.Count > 15)
+            throw Invalid();
+        return rows.Entities.ToList();
+    }
+
+    /// <summary>解析關聯表的直接 GUID 或具名 EntityReference，拒絕空識別與錯誤實體。</summary>
+    private static Guid ReadRoleReferenceId(Entity row, string column, string logicalName) =>
+        row.Attributes.TryGetValue(column, out var value) switch
+        {
+            true when value is Guid id && id != Guid.Empty => id,
+            true when value is EntityReference reference && reference.LogicalName == logicalName && reference.Id != Guid.Empty => reference.Id,
+            _ => throw Invalid()
+        };
 
     /// <summary>以 SDK 的唯一組織識別同時比對固定名稱與 OrganizationId，避免測試複本別名誤導寫入。</summary>
     private static void RequireOrganization(IOrganizationService service, CancellationToken ct)
@@ -422,7 +565,8 @@ internal static class F12MinimalRoleGrant
     }
 
     /// <summary>建立不含帳號、組織資料或 privilege 清冊的穩定拒絕例外。</summary>
-    private static InvalidDataException Invalid() => new("F12 minimal security role identity or readback mismatch.");
+    private static InvalidDataException Invalid(string reason = "identity-or-readback-mismatch") =>
+        new($"F12 minimal security role {reason}.");
 
     /// <summary>當次查得的固定測試主體與 F12 授權基線，只在一次指派呼叫中存活。</summary>
     private sealed record Principal(Guid UserId, string Name, bool IsDisabled, bool IsCurrentCaller,
@@ -430,6 +574,9 @@ internal static class F12MinimalRoleGrant
 
     /// <summary>通過固定名稱與根業務單位核對的安全角色。</summary>
     private sealed record Role(Guid RoleId, Guid BusinessUnitId);
+
+    /// <summary>本次失敗角色作業所核實建立的單一 BU 角色複本識別。</summary>
+    private sealed record FailedRoleCopy(Guid RoleId, Guid BusinessUnitId);
 
     /// <summary>當次呼叫的有界補償記錄，標記已送出的變更以涵蓋提交成功但回覆遺失。</summary>
     private sealed class Attempt(Guid roleId, Guid privilegeId, Guid executorId,

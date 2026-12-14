@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12 最小角色首次窗口遇平台預設權限集合差異後，已精確回滾並以唯讀清冊確認三主體零角色／零 F12 權限；離線改為本次新 RoleId ReplacePrivilegesRoleRequest，定向 14/14、OrganizationsTests 57/57、全套 4,466 通過/52 略過/0 失敗。下一步新通知窗口執行一次角色指派與 CallerId 讀回；失敗則再回滾並維持未啟用。父 Action/runtime authority 六項證據仍欠。外部雙模型審查未完成。",
+  "nextAction": "F12 第二次 goodshepherd20 角色操作 AggregateException 後，03:59 唯讀核實三筆固定 BU 角色複本及執行者唯一關聯；已補 rollback-f12-failed-role 精確回收 CLI。回收 helper 15/15、正式組織護欄 57/57。下一步通知 A/B 開新窗口、回收三個固定角色與執行者關聯並讀回零殘留；Action 不註冊，F12 不啟用。外部雙模型審查未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
