@@ -52,3 +52,10 @@ G3-0 LiveGS2 尚未啟動。必要鎖 `C:\ProgramData\SpeechMessage\locks\test-e
 - 原始 verify JSON、Exception.log、snapshot/after export 路徑與雜湊已記 `wp-reports/GS2-C-G2-0-G4-0-InvalidDataException診斷-20261214.md`。38 Lookup 合批報告與 A/B 通知已完成。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-14 14:01 Asia/Taipei (UTC+08:00)｜G2/G4 重驗成功，逐欄證據見 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-G2-0-G4-0-InvalidDataException診斷-20261214.md。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 00:24 Asia/Taipei (UTC+08:00)｜F12 權限標記與前置測試
+
+- goodshepherd20 metadata-only export 未讀到 `new_f12execute`，runtime 所需 `prvReadnew_f12execute` 尚無 Published 來源。沒有套用結構或指派角色。
+- F12RuntimeEvidence 定向 Release 測試 20／20 通過。TRX `artifacts/test-results/lane-c-f12-runtime-20261215/tests_net48_20261215002004.trx` SHA-256 `E3B09B3487AE7FF8A8347108D6A92F9B3ED2C46C2BAB9E340454EE1BBBB4E1CA`。
+- F12 部署前置定向測試 1 通過、12 略過、0 失敗。略過未計通過。TRX `artifacts/test-results/lane-c-f12-deployment-preflight-20261215/tests_net10.0_20261215002421.trx` SHA-256 `C35E5AFE9CCB604ABABFE7D30D22FCAB20C42B825C4AC7E84B7FBEAD49C7F017`。
+- 已通知線 A 提供 F12 權限標記表的既有或新增變更單來源。父 Action 保持 fail closed。外部雙模型審查因供應商額度不足未完成，未標記通過。
