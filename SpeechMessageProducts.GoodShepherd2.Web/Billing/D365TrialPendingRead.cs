@@ -3,7 +3,7 @@
  * 目的與定位：G4-2 試用維護排程的原占用讀取。只有固定測試部署中同一帳戶、名額及原試用意圖可以對帳。
  * 主要流程：依同租戶及世代查唯一占用，查無或已終結才回空值。尚待對帳時要求 CR-A-020 兩欄已發布且
  * 開啟稽核，重驗雙向名額及原單識別，最後重讀各列版本以拒絕組裝期間的競爭，不以目前商戶補歷史欄。
- * 使用邊界與維護：只回傳脫離 SDK 的不可變快照，不發送、寫入或取得付款許可。借用外層當次組織租約，
+ * 使用邊界與維護：對外只回傳脫離 SDK 的不可變快照，交易用的四列只留在本次租約內，不發送、寫入或取得付款許可。借用外層當次組織租約，
  * 每次查詢至多兩筆，取消或錯誤即交由外層結束租約。無靜態業務資料、快取或背景工作。
  * 離線驗證跨教會、舊世代、空商戶及讀取過程版本漂移。付款意圖的報價幣別不代表銀行回覆的幣別證明。
  */
@@ -23,8 +23,11 @@ internal sealed partial class D365TrialLifecycleStore
     private const string OriginalProfile = "new_originalpaymentprofileid";
     private const string PaymentIntent = "new_paymentintent";
 
+    /// <summary>只供本次 SDK 委派以原版本提交，不能傳給排程或銀行。</summary>
+    private sealed record TrialRows(TrialMaintenanceClaim Value, Entity Account, Entity Slot, Entity Intent, Entity Claim);
+
     /// <summary>帳戶識別拒絕跨教會。只按當前世代定位，未完成原始綁定的歷史單拒絕交付銀行查詢。</summary>
-    private static TrialMaintenanceClaim? ReadOriginalClaim(IOrganizationService sdk, LifecycleScope scope,
+    private static TrialRows? ReadOriginalClaim(IOrganizationService sdk, LifecycleScope scope,
         Guid trialId, CancellationToken ct)
     {
         if (trialId != scope.TenantId) throw new D365TrialLifecycleContractException();
@@ -118,8 +121,8 @@ internal sealed partial class D365TrialLifecycleStore
         var snapshot = new TrialLifecycleSnapshot(scope, trialId, slot.Id, channel.Id, intent.Id.ToString("N"), 1m,
             ActivationService.Currency, end, null, account.RowVersion, TrialLifecycleState.MaintenancePending)
             { Generation = generation, PaymentProfileId = profile };
-        return new TrialMaintenanceClaim(snapshot, claim.Id, action)
-            { Generation = generation, OperationId = operation, Fence = fence, LeaseExpiresAtUtc = expiry };
+        return new TrialRows(new TrialMaintenanceClaim(snapshot, claim.Id, action)
+            { Generation = generation, OperationId = operation, Fence = fence, LeaseExpiresAtUtc = expiry }, account, slot, intent, claim);
     }
 
     /// <summary>建立新意圖與查原單共用同一份已發布欄型及稽核契約，資料庫未合批時不猜測欄位。</summary>
