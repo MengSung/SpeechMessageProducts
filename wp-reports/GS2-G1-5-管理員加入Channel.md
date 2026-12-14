@@ -274,3 +274,8 @@ F12 父 Action V2、核定測試教會、正式原事件與權限讀回及精確
 ## 2026-12-14 14:15 Asia/Taipei (UTC+08:00)｜G1-5-D365 獨立案例
 
 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\SpeechMessageProducts.GoodShepherd2.Web.Tests\Onboarding\AdminBindingStoreLiveTests.cs 已用安全入口編譯與列舉，僅一案。尚未執行。線 B 的 D365InviteCodeService 欄位讀取修正 ee0a2c887 及 19a7e1c51 尚未整合。正式交易會對 g201 的原 Channel 槽執行同值 CAS，推進 Account 版本，並使合成身分暫有管理員指派。執行前須確認測試範圍與原配發，測後按原鍵與版本清除稽核、指派、邀請與 Contact。未授予任何角色，未發出 LINE 訊息。外部雙模型審查因供應商額度不足未完成。
+
+## 管理員綁定自有表讀回
+
+2026-12-14 21:04 Asia/Taipei (UTC+08:00)｜G1-5 正式 D365AdminBindingStore 在 goodshepherd20／g201 自有表 LiveGS2 Debug 1／1。原事件重播版本不變、異事件拒絕，四列精確清理零殘留。D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g15-20261214210449/tests_net10.0_20261214210459.trx，C:/ProgramData/SpeechMessage/evidence/gs2/G1-5/binding-157e1112a6c14273850b9b374bc49c4a/readback.json，C:/ProgramData/SpeechMessage/evidence/gs2/G1-5/binding-157e1112a6c14273850b9b374bc49c4a/cleanup.json。手機簽收、F12 父交易與跨包權威另驗。外部雙模型審查因供應商額度不足未完成。
+2026-12-14 21:07 Asia/Taipei (UTC+08:00)｜G1-5 實機待補（已接 D365）。首次 Release 在發碼前檢查 Contact 鍵失敗，未建立業務列。回執 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g15-20261214210320/tests_net10.0_20261214210325.trx。1b5e0bb4c 調整 SDK 要求為 Entity 與 Attributes，保留原 Active 鍵及稽核斷言。離線 10／10，D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g15-key-1214/tests_net10.0_20261214210420.trx。只重跑失敗案例，兩次均依安全入口取得並釋放共用鎖、公告窗口。進度單檔 4c28abaad 已快轉整合 0657f85da4c2a2be2c45db7c34c8dd3f174cb205 並讀回遠端。程式待整合。
