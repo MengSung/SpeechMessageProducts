@@ -60,3 +60,11 @@
 04:38 首次啟動命令因重複 --org 在組織白名單入口拒絕，未建立 SDK 連線，未寫 D365，且未產生所列回執；通知紀錄已更正。04:40 依受限 CLI 正確參數在持有 	est-env-d365.lock 的窗口內執行固定目標 ollback-f12-failed-role，回收三筆已核對的根／子 BU 角色複本，exit=0；隨即執行 inspect-f12-principals 唯讀盤點，exit=0。清理回執 $cleanup，SHA-256 $cleanupHash，狀態 erified-zero-residual、移除 3 筆、oleAndAssignmentReadbackZero=true。唯讀盤點 $inventory，SHA-256 $inventoryHash，確認三個指定帳號各自直接角色數為 0、F12 有效權限數為 0；三個固定 RoleId 均不存在於盤點，所有三個 subject 的 matchingPrivilegeIds 空。共用鎖已釋放，窗口已通知結束。沒有重新指派角色、註冊 Action 或啟用 F12。
 
 外部雙模型審查因供應商額度不足未完成，未標為通過。
+
+## 2026-12-15 04:53 Asia/Taipei (UTC+08:00)｜F12 V2 簽署套件與離線回歸
+
+使用既有 `SPEECHMESSAGE_PLUGIN_KEYFILE`，金鑰檔 SHA-256 `F51F76B1F8987673CF756A1A470E477CD36242D1E14F76A7B7BC2DCCC3D361F8`。`dotnet build SpeechMessage.Dynamics.F12.Plugins/SpeechMessage.Dynamics.F12.Plugins.csproj -c Release -p:SpeechMessagePackagePlugin=true --no-restore` 成功，零警告／錯誤；`sn.exe -vf` 回報有效，PublicKeyToken `eb830e9196ec76d5`。簽署套件完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\plugins\f12\Release\net462\SpeechMessage.Dynamics.F12.Plugins.dll`，SHA-256 `8DF415F0F4792369107AEA542519D4274F4C2C961EF6DC359F908192C9F6CA67`。
+
+經 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 串行定向離線重跑：F12ParentV2PluginTests 5／5，TRX `artifacts/test-results/f12-v2-package-recheck-20261215/F12ParentV2PluginTests/tests_net48_20261215045246.trx` SHA-256 `0A163A4369CD067D6C222059B55D5CA97547190D5045475E8664EEB5E3F266BA`；F12RuntimeEvidenceTests 20／20，TRX `artifacts/test-results/f12-v2-package-recheck-20261215/F12RuntimeEvidenceTests/tests_net48_20261215045253.trx` SHA-256 `D8550BB6103C05C8DC2D3EE2FEC3B973B24A62624289F40E92D569874D4D777B`；F12WindowsClockTests 10／10，TRX `artifacts/test-results/f12-v2-package-recheck-20261215/F12WindowsClockTests/tests_net48_20261215045301.trx` SHA-256 `07FB7A647AD704D26419E0B0952D7B2F82E5FDDB5D4264916EAF571C6E095CC9`。三案皆套用七類 02 §4 排除，零失敗、零略過。
+
+以上為離線簽署與測試回執，沒有註冊／發布父 Action 或執行 D365 寫入。`F12ParentV2Plugin` 仍建立沒有 `IF12RuntimeAuthority` 的 `F12RuntimeEvidence`，故正式執行保持 fail closed。仍須實作可由伺服器權威資料證明的 runtime provider 與受控註冊／回滾入口，並取得六項首次註冊證據。外部雙模型審查因供應商額度不足未完成。
