@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12WindowsClockTests 已用共用安全入口 Release 10/10 並記錄完整 TRX 路徑與 SHA。CR-A-016 fence、G3-0 46/46 已有讀回不重做；G4-4 已通知 A 仍缺核定 Account/DataBindingId。續辦 F12 正式 runtime authority 離線設計與 CLI 缺口，實機註冊維持 fail closed，外部雙模型審查未完成。",
+  "nextAction": "CR-A-023 fresh export/plan 已完成（3 項均屬來源單、pendingKeys=0），定向結構與部署 CLI 測試通過。先提交並推送候選、共享鎖路徑修正及回執，再按通知窗口 apply/verify/Published readback；G4-4 scope handoff 仍待核定 Account/DataBindingId。F12 維持 fail closed，外部雙模型審查未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }

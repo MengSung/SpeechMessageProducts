@@ -14,7 +14,7 @@
  * 02 §5.1 環境鎖、組織鎖、已發布 phase 10 與 UI／metadata 雙來源。只取樣，執行及續作證據保留於機器共享目錄。
  * --phase 11-calendar-sampling 只取原建行事曆表及一個八值欄。11-calendar-continuation 要求兩次正式收據、
  * 同輪完整讀回及受控 366 筆剩餘計畫，兩種動作皆須持有專用時間窗。
- * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 同時要求該 schema 工作包環境鎖與既有組織寫鎖。
+ * --phase change-order-add-only 使用變更單 schema 自帶白名單，只新增明列的實體／欄位／查閱關聯／鍵；apply 從 C:\ProgramData\SpeechMessage\lanes\gs2 借用該 schema 工作包環境鎖，並取得既有組織寫鎖。
  * 此路由不接受任意 schema 路徑，也不把專用清冊權限擴大到一般 phase 11。
  * plan --before 僅供變更單離線預檢，沿用組織目錄與嚴格解析，成功後輸出另名計畫；不建立 SDK lease 或取得寫入鎖。
  * --phase change-order-batch 限固定 ID 的 goodshepherd20，接受一至三十二份 --schema。plan 給 --before 時標記為離線，
@@ -240,8 +240,8 @@ internal static class SchemaDeploymentCli
                 EnsureNoLinks(fixture);
                 acceptanceText = SchemaFiles.ReadAcceptanceText(fixture);
             }
-            var environmentLockDirectory = Path.Combine(
-                Path.GetDirectoryName(DeploymentCli.GetSharedOrganizationLockDirectory())!, "locks");
+            var environmentLockDirectory = GetChangeOrderBatchEnvironmentLockDirectory(
+                DeploymentCli.GetSharedOrganizationLockDirectory());
             var environmentRemaining = TimeSpan.Zero;
             var environmentLock = venueCompletion || changeOrderAuditCompletion || command == "apply" && phase == SchemaAddOnlyScope.Option
                 ? G3SamplingSdk.BorrowChangeOrderEnvironmentLock(environmentLockDirectory, DateTimeOffset.UtcNow,

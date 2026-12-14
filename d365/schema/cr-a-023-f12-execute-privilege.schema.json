@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "activePhase": 13,
+  "phaseScope": "change-order-add-only",
+  "changeOrderId": "CR-A-023",
+  "workPackage": "G1-5",
+  "organization": "goodshepherd20",
+  "organizationId": "ec4d281b-bbe7-f111-8cce-00155d007916",
+  "solution": "SpeechMessageCore",
+  "publisher": "SpeechMessagePublisher",
+  "prefix": "new",
+  "entities": [
+    {
+      "logicalName": "new_f12execute",
+      "displayName": "F12 執行權限標記",
+      "pluralName": "F12 執行權限標記",
+      "isNew": true,
+      "audit": true,
+      "primaryName": "new_name",
+      "ownershipType": "OrganizationOwned",
+      "optimisticConcurrency": true,
+      "fields": [
+        {
+          "logicalName": "new_name",
+          "displayName": "名稱",
+          "type": "string",
+          "phase": 13,
+          "required": true,
+          "maxLength": 100
+        }
+      ],
+      "keys": []
+    }
+  ]
+}

@@ -7,3 +7,13 @@
 5. 核對 D365 佇列新鮮 plan 的前置要求，避免重用過期的 12/13 零操作快照作當輪 apply。
 6. 跑新增的定向測試、必要全方案守門、文件／進度／位元組檢查，更新線 C 報告及進度。
 7. 依使用者要求，外部雙模型審查保留未完成，不呼叫供應商。
+
+
+## 2026-12-15 CR-A-023 結構前置與鎖路徑
+
+- [x] 核對舊 Published 權限來源缺少 `new_f12execute`，以 goodshepherd20 fresh export 重新產生 CR-A-023 三操作 plan。
+- [x] 加入 CR-A-023 schema 精確形狀回歸測試，並將單張 change-order-add-only 環境鎖路徑對齊 lanes/gs2 共用位置。
+- [x] 透過共用安全入口執行三組定向 Release 測試及文件說明檢查。
+- [ ] 提交／推送候選與部署路由修正。
+- [ ] 開通知窗口後 apply、verify、Published readback、after export，並通知線 A。
+- [ ] 回覆 G4-4 核定 Account／DataBindingId 交接；缺件維持明確阻擋。
