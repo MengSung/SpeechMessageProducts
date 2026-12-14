@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12 指派失敗後的唯一執行者關聯已回收，三個固定 BU 角色仍存在，三測試主體有效 F12 權限均為零；不宣告零殘留。已更新受限 cleanup CLI 記錄平台原始 fault/errorCode/traceText；15/15 helper、57/57 production guard 通過。下一步於新通知窗口精確核對並清除三角色，依故障回執調整 Delete 順序/API，完成零殘留讀回。禁止重指派或註冊 Action。外部雙模型審查未完成。",
+  "nextAction": "Fault code -2147216372 指出子 BU 安全角色繼承自父業務單位而不可直接刪除。回收順序改為 root-first，F12 helper 15/15 通過。下一步在新通知窗口刪除固定 root role，讀回確認三複本與直接關聯均為零，再更新 lane/report 與通知 A/B。F12 使用者仍無權限，Action 不註冊。外部雙模型審查未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
