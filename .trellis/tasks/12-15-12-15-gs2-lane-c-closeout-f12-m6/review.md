@@ -7,7 +7,7 @@
 - 整合遠端及線 C 重基提交 SHA 為 `260bf04b7e9d9b8181d7828bb95110bd71591365`。
 - M2–M5 15 組安全啟動器測試 196／196 通過，0 失敗、0 略過。每個 TRX 絕對路徑與 SHA 列於 `wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md` 所指 summary.json。
 - 完成上述報告後，M6 G5-1 `TwentyChurchesConcurrentTests` 4／4 通過，0 失敗、0 略過。此為離線合成測試。
-- F12 執行者與操作者各有一個 F12 Read 角色，拒絕者無角色。唯讀清冊見 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-230700.json`，SHA-256 `45D82F97E1869FA3888F23A272B879862F04B521717F8CBB1D8D2042B9D2CAA2`。
+- F12 執行者與操作者各有一個 F12 Read 角色，拒絕者無角色。唯讀清冊見 `C:\ProgramData\SpeechMessage\lanes\gs2\r\nestricted-f12-20261214\principals-20261215-230700.json`，SHA-256 `45D82F97E1869FA3888F23A272B879862F04B521717F8CBB1D8D2042B9D2CAA2`。
 
 ## 尚未完成
 
@@ -39,3 +39,8 @@ M3／M4／M5 owner 報告待線 A、B 更新。沒有本 SHA 的測試站部署�
 - 本次檢查範圍僅為文件與 Git 狀態，未寫入 D365，也未修改未追蹤的 D365變更單.md。
 
 2026-12-16 04:16 Asia/Taipei (UTC+08:00)｜在 HEAD 18d12f722 以共同安全入口重跑 Deployment F12Parent 95 通過／14 略過／0 失敗、Platform F12 301／301、F12WindowsClock 10／10；三份 TRX 及 SHA 已記入 clock-authority-row-readback 報告。14 個環境閘門略過不計通過。未連 D365。整合鎖解除仍遭執行政策拒絕，owner M3/M4 報告仍缺 facfc4 同 SHA 引用，F12 註冊條件仍未滿足；外部雙模型審查未完成。
+## 2026-12-16 06:00 Asia/Taipei (UTC+08:00)｜最新本機複核
+
+- 原核定逾時鎖解除命令再次在啟動前遭執行政策拒絕，未刪除、未合併、未推送，未改走替代方式。
+- 文件守門 `python tools/RepoQuality/check_file_documentation.py` 為 `checked=3587, failures=0`，`git diff --check` 通過；工作樹僅保留原有未追蹤 `D365變更單.md`。
+- 外部雙模型審查因供應商額度不足未完成，不能標示為通過。第一輪仍未結案。\r\n
