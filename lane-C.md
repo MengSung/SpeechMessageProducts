@@ -62,3 +62,6 @@ WinRM 唯讀確認 D365APP01 的 CRM Async、Monitoring、Sandbox、Unzip 及 Wi
 2026-12-16 04:20 Asia/Taipei (UTC+08:00)｜整合候選唯讀預演
 線 C HEAD `8f3bdc8bd4e3bfa1e801e242a06e156d4a158be8`，整合遠端與共享樹 `facfc4dde29e0f351f09a905fd48398182c8e828`；本線獨有 30 個提交、遠端獨有 1 個。唯讀 merge-tree 預演成功、無衝突，候選 tree `386eaa2ff010644cde8e790e91662100798a900e`。共享樹乾淨；自有 gs2-merge.lock 仍記 12/15 22:50，無 Git 整合程序。解除命令先前遭政策拒絕，未移鎖、未實際合併、未推送。詳細回執 `wp-reports/GS2-C-整合候選唯讀預演-20261216.md`。未追蹤 D365變更單.md 保留原樣。外部雙模型審查因供應商額度不足未完成。
 下一步：取得原鎖路徑解除權限後重新核對現況，再依 02 §5.2 無強推整合、跑必要守門並讀回遠端 SHA；在此之前不改走替代路徑。
+2026-12-16 07:55 Asia/Taipei (UTC+08:00)｜G2-0／G4-0／G5-0 最新 Published 唯讀讀回
+goodshepherd20 Deployment CLI `verify`：phase 10、phase 12-platform、phase 13-readonly 均 exit 0，metadata 相符且所有替代鍵 Active。Fresh export 為 16,290,276 bytes，SHA-256 `0D720D679FAF98CF9EEA114E6664F6F98B36A1F77D08AB072F0A38EB72F9C705`，完整快照路徑見 `wp-reports/GS2-C-G2-0-G4-0-G5-0-只讀Published讀回-20261216.md`。三包依既有指示維持原狀態，不退回「進行中」。只讀，未 apply／Publish 或寫入 D365。
+可驗證下一步：解除線 C 自有逾時整合鎖的原路徑權限後，按 02 §5.2 重核並整合；線 B 補齊 M3／M4 owner 同 SHA 報告後，再依序重跑 M6。
