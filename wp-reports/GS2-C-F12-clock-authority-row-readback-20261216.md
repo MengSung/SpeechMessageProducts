@@ -54,3 +54,7 @@ M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候
 ## 2026-12-16 03:32 Asia/Taipei (UTC+08:00)｜F12 時鐘錨點最新只讀複查
 
 使用目前線 C Deployment CLI 對 goodshepherd20 再執行 `inspect-f12-clock-authority`。結果仍為 `exists=false`、`rows=[]`。受限 SDK 回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\clock-authority-20261216-033148.json`，SHA-256 `E80414A6D6A630D13E020C59178E50E4B8D5DA3AE3629EDDA5A0BE9C67A34B5C`，觀察時間 2026-12-15T19:32:02.8006557Z。沒有資料列可核對獨立 writer、建立／修改身分、版本或高水位；輸出結論為 `ReadbackOnly_IndependentWriterNotVerified`。本次唯讀，未寫 D365。F12 父 Action 首次註冊與 apply 維持關閉。
+
+## 2026-12-16 03:36 Asia/Taipei (UTC+08:00)｜補齊歷史原件變數後重跑 F12Parent
+
+首次重跑只提供 V2 options 原件，結果 108 通過、1 略過、0 失敗；略過項明確指出缺少 `GS2_CX034_REGISTRATION_EVIDENCE`，沒有將它計為通過。補設該變數指向已核對 SHA 的歷史 registration 原件後，透過共同安全入口在目前線 C HEAD 重跑，結果 109／109 通過、0 略過、0 失敗。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-archive-replay-complete-20261216\tests_net10.0_20261216033633.trx`，SHA-256 `618A21687A52031BB13BC2D6C41166C6C3FC02EAE26478318A500CF7459C2F82`。使用的兩份歷史原件及 SHA 已列於本報告 02:21 記錄。這是離線重播，不代表本輪 D365 已註冊或完成六項實機驗收，未連線或寫入 D365。
