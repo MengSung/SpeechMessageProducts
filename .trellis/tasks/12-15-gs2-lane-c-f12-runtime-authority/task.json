@@ -21,8 +21,8 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "currentPhase": "review",
-  "nextAction": "等待核准的 D365APP01 WinRM 受限設定途徑；取得後先讀回 PaymentProfileId，缺值才建立 GUID。並行補足 F12 受控 register/apply/readback/rollback CLI 與六項實機證據，未齊前維持未註冊未啟用。",
-  "notes": "F12 最小角色離線收斂與實機授權已完成：執行者／操作者僅有 prvReadnew_f12execute Global，拒絕者無權，CallerId allow/deny 通過，獨立權限 1/1/0，詳工作報告與受限回執。CR-A-023 權限標記表已 Published；父 Action 尚未註冊或啟用，runtime provider、受控註冊／回滾 CLI、六項首註冊證據未完成。先按現有來源完成離線 provider 和工具，嚴格 fail closed。CR-A-016、G3-0 已有讀回不重做；G4-4 缺設定 owner 核定的 Platform Account/DataBindingId。外部雙模型審查因供應商額度不足未完成。",
+  "currentPhase": "implementation",
+  "nextAction": "逐項核對 origin/gs2/lane-c 的 41 個 patch 唯一提交，只選擇性補入目前候選缺少且仍屬第一輪的內容；接著實作父 Action V2 受控 CLI 的證據來源與 fail-closed 測試。G4-2 profile 待 D365APP01 受限 WinRM 恢復後先讀回，缺值才建立 GUID。父 Action 註冊與六項實機證據未齊前保持未註冊、未啟用。",
+  "notes": "F12 最小角色與 CallerId 實機 allow/deny 已完成，執行者／操作者權限 1/1、拒絕者 0；runtime authority 與 F12ParentRegistration SDK 核心已存在，但 Deployment CLI 尚無受控父 Action 註冊入口。F12 離線 95 通過、14 略過；Deployment.Tests 4,475 通過、52 略過。G4-2 profile 的 WinRM/TCP 目前不可達，未讀寫設定、未產生 GUID、未呼叫銀行。整合 remote 9b7aadfef，遠端 lane-c 仍在 6a6680f，152 筆中 111 patch 等效、41 patch 唯一，直接 merge 預演 18 衝突，已取消舊線合併。外部雙模型審查因供應商額度不足未完成。",
   "meta": {}
 }

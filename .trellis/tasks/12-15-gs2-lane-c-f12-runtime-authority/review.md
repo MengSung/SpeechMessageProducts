@@ -14,3 +14,9 @@
 ## 尚未驗證
 
 本次是離線程式與合成 SDK 測試。05:35 的角色殘留已於 05:56 精確回收並獨立讀回為零殘留。05:57 grant 嘗試也因讀回條件不符完成補償，06:00 清冊確認三主體直接角色與有效 F12 權限為零。尚未完成 D365 角色授權、父 Action 註冊或正式 runtime authority 驗收。
+## 2026-12-15 14:18 Asia/Taipei (UTC+08:00) 續驗
+
+- F12Parent 定向 Release：95 通過、14 略過、0 失敗。Deployment.Tests 完整 Release：4,475 通過、52 略過、0 失敗。Live／D365 evidence gate 的略過項目不列為通過。完整 TRX 路徑與 SHA 見 `wp-reports/GS2-C-G42-profile與整合F12進度-20261215.md`。
+- 遠端分支對帳定向 Release：Connection 36、TestTenant 317、Gs2Seed 25、SchemaChangeOrderBatch 51 通過；Schema 1,187 通過、47 略過、0 失敗。TRX 及雜湊見 `wp-reports/GS2-C-R1-整合對帳與定向測試-20261215.md`。目前只驗證整合候選上的定向範圍，不代表 41 個 patch 唯一項目全數已等效。
+- G4-2 設定路徑重驗：D365APP01 WinRM fault 2150859046 且 TCP 5985 不通；遠端 profile 未讀寫、未產生 GUID，未呼叫銀行。F12 父 Action 未註冊／啟用，六項實機證據及回滾讀回未完成。
+- 外部雙模型審查因供應商額度不足未完成，未標記為已通過。
