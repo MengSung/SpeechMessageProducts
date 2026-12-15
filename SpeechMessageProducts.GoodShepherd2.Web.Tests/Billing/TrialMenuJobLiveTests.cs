@@ -129,6 +129,7 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
 
             var trialConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Channels:OrganizationId"] = OrganizationId.ToString("D"),
                 ["GoodShepherd2:TrialMaintenance:PaymentProfileId"] = ReadExistingTrialProfile(manager, tenant, ct)?.ToString("D") ??
                     Environment.GetEnvironmentVariable("GS2_G1_3_PAYMENT_PROFILE_ID"),
                 ["Payment:Profiles:JesusTest:Provider"] = "Sinopac",
