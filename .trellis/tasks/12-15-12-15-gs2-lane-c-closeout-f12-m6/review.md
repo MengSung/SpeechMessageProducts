@@ -49,3 +49,6 @@ M3／M4／M5 owner 報告待線 A、B 更新。沒有本 SHA 的測試站部署�
 - 共同安全入口使用已核對的 CX-034 options／registration 歷史原件，F12Parent Release `109/109` 通過、`0` 失敗、`0` 略過。
 - TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-0619\tests_net10.0_20261216060522.trx`，SHA-256 `7B2AD6440029A2EE8678E255673CB8FDEF7F741EBD7759269267FE71B8E916F6`。
 - 此為離線歷史原件重播，不是目前 D365 註冊或六項首次註冊實機證據。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-16 06:22 Asia/Taipei (UTC+08:00)｜D365APP01 權威來源唯讀盤點
+
+WinRM 唯讀查核確認 W32Time 為 Running／Auto，但沒有 F12、Clock、Authority、HighWater 或 SpeechMessage 名稱的服務與排程。回執 `wp-reports/GS2-C-F12-D365APP01-runtime-authority-inventory-20261216.txt`，SHA-256 `E45E4F4D088442C3BDC5473429248D4A9A1146CC2FD0B726F51E3D4AB8129EA7`。Windows Time 不作獨立 F12 業務權威，F12 apply 仍關閉。外部雙模型審查因供應商額度不足未完成。
