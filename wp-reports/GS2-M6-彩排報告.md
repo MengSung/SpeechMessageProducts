@@ -77,3 +77,17 @@ M6 的 goodshepherd20 結構依賴使用 2026-12-15 18:51 的既有唯讀 Publis
 
 
 2026-12-15 21:48 Asia/Taipei (UTC+08:00)｜在 M2–M5 同 SHA 離線回執及線 A 的 M5 同 SHA 回執到位後，於整合 SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2` 再跑 G5-1 模擬。共同安全入口 `Invoke-Gs2ProjectTest.ps1` 排除所有實機分類，課程競爭 1／1、二十教會併發與隔離 4／4，失敗 0、略過 0。此輪是離線重複確認，未連 D365、LINE、銀行或測試站。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-after-same-sha-reports-20261215\g5-1-course\tests_net10.0_20261215214821.trx` SHA-256 `7CE0D0559FD01F63C9B1EFE7EA0003EB0CCFEB9BAF19A33D3557E7A35D15167C`；TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-after-same-sha-reports-20261215\g5-1-twenty-churches\tests_net10.0_20261215214829.trx` SHA-256 `9934DAF0D991EE76986A0CE32AA7CFB8112642FF326A0E2348070E2BE7862120`。摘要 JSON `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-after-same-sha-reports-20261215\summary.json` SHA-256 `234BEBCC74D1C9425B056432393E94D2D239DE859BC5A5C8483EB0009D58CD5A`。本結果只補強同版模擬，測試站同輪清理、T01／L2／L3、F12 首次註冊六項證據仍未完成。
+
+
+## 2026-12-15 23:23 Asia/Taipei (UTC+08:00)｜M6 最新 SHA 初步模擬
+
+整合 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 上以共同安全入口執行 G5-1 TwentyChurchesConcurrentTests，4／4 通過、0 失敗、0 略過。TRX 絕對路徑 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m6-260bf04-20261215\tests_net10.0_20261215232337.trx，SHA-256 98AD3C50F488186AC263EEF41D73CC6E1569C25301F8B67D919FAA4FB0F583F1。測試僅用本機合成依賴，沒有連 D365、LINE 或銀行。
+
+依使用者分工，M3／M4／M5 owner 報告須先更新同 SHA 回執後再做 M6。本次測試先於 owner 報告更新，因此僅列初步證據；待 A、B 完成各自報告後，線 C 會按序重跑 M6。第一輪仍進行中。
+
+
+2026-12-15 23:28 Asia/Taipei (UTC+08:00)｜依完成的 M2–M5 同 SHA 報告重跑 M6
+
+以同 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 透過共同安全入口重跑 G5-1 TwentyChurchesConcurrentTests，4／4 通過、0 失敗、0 略過。TRX 絕對路徑 $m6，SHA-256 $h。此為本機離線合成壓力測試，不連 D365、LINE 或銀行。
+
+這次在完整 M2–M5 同 SHA 報告後執行，次序符合線 C 可負責的離線模擬前置。M3／M4／M5 owner 報告仍待 A、B 原線補回。測試站部署後清理、L2／L3、T01 與同輪資源基線未完成，M6 仍屬模擬部分回執，不能標為最終驗收完成。

@@ -15,3 +15,7 @@
 
 2026-12-15 22:02 Asia/Taipei (UTC+08:00)｜在持 `gs2-merge.lock` 時更新 90 的 M2–M6 彩排列，五包均維持「待判定」；同 SHA 測項與模擬限制均附報告路徑。鎖已釋放，90 維持 CRLF，`git diff --check` 通過。M3／M4 owner 個別回報仍待補入各自報告；彙總回執已含其同 SHA 篩選結果。整體第一輪仍未結案。
 2026-12-15 22:49 Asia/Taipei (UTC+08:00)｜線 C 結案分工續辦：M3（線 B）g280–g289、M4（線 B）g290–g299、M5（線 A）g190–g199 已公告；測試站未部署線 C 最新 SHA，A／B 暫用本機全 Host。線 C 唯一專屬待整合提交由 1 筆對帳確認，重基到整合分支後 HEAD `a2dad965c91c672cc59104380c77bc3db4154796`，90 清冊衝突已保留雙方列。Release build 0 警告／錯誤；27 測試專案、32 TRX 最終 17,715 通過、0 失敗、52 略過（未計通過）；TRX 摘要 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\lane-c-merge-a2dad965-20261215\full-suite-summary.json`。文件說明 3,585／0、編碼 10／0、方案 66 專案。整合推送與 M3–M5 同 SHA 專項複驗仍待；M6 不重跑至 M3／M4／M5 同 SHA 報告回填。F12 父 Action 未註冊／啟用，獨立錨點及六項實機證據未齊，apply 關閉。第一輪仍進行中；外部雙模型審查未完成。
+
+2026-12-15 23:24 Asia/Taipei (UTC+08:00)｜整合端已快轉並推送線 C 重基提交，遠端／共享樹／線 C HEAD 均為 260bf04b7e9d9b8181d7828bb95110bd71591365。以共用安全入口在該 SHA 補跑 M2–M5 離線專項 196／196 通過、0 失敗／略過，分包 M2 16、M3 59、M4 3、M5 118。M6 G5-1 二十教會 4／4 為初步同 SHA 結果；因 A/B owner 報告尚未先更新，本次 M6 次序未完全符合核定，待 owner 報告補回後再重跑。回執 wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md，TRX／summary 絕對路徑與 SHA 列於該報告。鎖釋放命令被 Codex 執行政策拒絕，已在需要你協助.md 列「要你做」。F12 父 Action 未註冊，獨立錨點與六項實機證據未齊，12/16 21:00 檢查點有風險，條件式預估 12/17 18:00。第一輪仍進行中，外部雙模型審查未完成。
+
+2026-12-15 23:29 Asia/Taipei (UTC+08:00)｜完成同 SHA 合併報告後，線 C 再跑 M6 G5-1 TwentyChurchesConcurrentTests 4／4，0 失敗／略過；摘要與完整絕對路徑見 wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md、wp-reports/GS2-M6-彩排報告.md。M2–M5 15 組 196／196 同 SHA 離線測試均通過。M3／M4／M5 owner 報告已透過需要你協助.md 通知 A、B 待補，不擅改他線檔案。F12 父 Action 未註冊／未啟用，獨立錨點、可信 CLI 與六項實機證據不足，apply 維持關閉。
