@@ -21,4 +21,4 @@
 
 ## 結論與限制
 
-此回執證明目前線 C HEAD 的 Release build 成功，且已執行的離線測項無失敗；52 個封存重播案例仍未執行，不宣稱完整守門通過。外部雙模型審查因供應商額度不足未完成。整合鎖 `C:\ProgramData\SpeechMessage\locks\gs2-merge.lock` 移除命令仍遭執行政策在啟動前拒絕，未合併、未推送；F12 父 Action 首註冊與六項實機證據仍未完成，apply 維持關閉。第一輪未結案。
+此回執證明目前線 C HEAD 的 Release build 成功，且已執行的離線測項無失敗；38 個封存重播案例仍未執行，不宣稱完整守門通過。外部雙模型審查因供應商額度不足未完成。整合鎖 `C:\ProgramData\SpeechMessage\locks\gs2-merge.lock` 移除命令仍遭執行政策在啟動前拒絕，未合併、未推送；F12 父 Action 首註冊與六項實機證據仍未完成，apply 維持關閉。第一輪未結案。
