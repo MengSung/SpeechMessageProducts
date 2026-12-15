@@ -25,3 +25,10 @@
 - F12 外掛 Release 封裝使用既有 `SPEECHMESSAGE_PLUGIN_KEYFILE` 金鑰，建置 0 警告、0 錯誤；`sn.exe -vf` 驗證最終 net462 DLL 簽章有效，token `eb830e9196ec76d5`，成品 SHA-256 `0FB1B3165A9743B9B4EF8317C2919C591DB74D29AC27CB3F4CB3AF74B0218024`。金鑰 SHA-256 與完整成品路徑見主工作回執。
 - 不將簽章建置當成 D365 註冊證據。受控父 Action CLI 尚未完成，未註冊、未啟用；六項首次註冊實機證據及回滾讀回未完成。
 - 外部雙模型審查因供應商額度不足未完成，未標記通過。
+
+## 2026-12-15 14:55 Asia/Taipei (UTC+08:00)｜D365 重開機後與 profile 查核
+
+- WinRM 已恢復，並確認遠端身分為 D365APP01；唯讀查詢結束後已移除遠端工作階段。
+- CRM Async、Monitoring、Sandbox 仍停止，Unzip 已運作。Organization.svc WSDL 與測試站就緒端點均逾時。
+- 測試站設定仍缺 PaymentProfileId。設定更新命令在執行前遭執行政策拒絕，因此未產生 GUID、未修改設定；本輪沒有銀行或 SQL 操作。
+- F12 狀態不變。已簽署外掛僅完成離線驗證，父 Action 仍未註冊、未啟用。外部雙模型審查因供應商額度不足未完成。
