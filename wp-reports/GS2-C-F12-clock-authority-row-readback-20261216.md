@@ -79,3 +79,11 @@ TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.work
 以 WinRM 唯讀查核 D365APP01（192.168.50.20）目前執行中的服務、排程及受控資料目錄。主機回報 `COMPUTERNAME=D365APP01`、UTC `2026-12-15T22:12:25.2548526Z`；Windows Time `W32Time` 為 Running／Auto。符合 F12／Clock／Authority／HighWater／SpeechMessage 名稱的服務與排程均為空，未找到可核驗的獨立 F12 clock writer 或高水位工作。完整回執 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-F12-D365APP01-runtime-authority-inventory-20261216.txt`，SHA-256 `E45E4F4D088442C3BDC5473429248D4A9A1146CC2FD0B726F51E3D4AB8129EA7`。本次只讀 WinRM，未登入 SQL、未修改服務或資料。
 
 此盤點不把 Windows Time 或 Hyper-V time sync 當成獨立 F12 業務權威。F12 首註冊／apply 維持關閉，仍需核准的獨立 writer／高水位來源及 goodshepherd20 資料列。
+## 2026-12-16 07:10 Asia/Taipei (UTC+08:00) 離線 F12 定向複驗
+
+- 以完整 GS2 離線排除篩選及 `FullyQualifiedName~F12` 執行 Deployment.Tests。
+- 結果為 169 通過、14 略過、0 失敗，略過項目仍不計為通過。
+- TRX 絕對路徑：`D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\SpeechMessage.Dynamics.Deployment.Tests\TestResults\f12-current-0710.trx`
+- TRX SHA-256：`57E858487343C4320699DF7C7882F2702E2776FB64DD8ACDAFAD0722DCA047C0`
+- 本回合為離線能力驗證，沒有 D365 寫入。goodshepherd20 的獨立時鐘錨點仍為 `exists=false`，父 Action 首次註冊、runtime evidence provider、受控 register/verify/rollback CLI 及六項實機證據仍未完成，apply 維持關閉。
+- 外部雙模型審查因供應商額度不足未完成。
