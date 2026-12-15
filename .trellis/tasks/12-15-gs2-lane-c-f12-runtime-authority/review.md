@@ -20,3 +20,8 @@
 - 遠端分支對帳定向 Release：Connection 36、TestTenant 317、Gs2Seed 25、SchemaChangeOrderBatch 51 通過；Schema 1,187 通過、47 略過、0 失敗。TRX 及雜湊見 `wp-reports/GS2-C-R1-整合對帳與定向測試-20261215.md`。目前只驗證整合候選上的定向範圍，不代表 41 個 patch 唯一項目全數已等效。
 - G4-2 設定路徑重驗：D365APP01 WinRM fault 2150859046 且 TCP 5985 不通；遠端 profile 未讀寫、未產生 GUID，未呼叫銀行。F12 父 Action 未註冊／啟用，六項實機證據及回滾讀回未完成。
 - 外部雙模型審查因供應商額度不足未完成，未標記為已通過。
+## 2026-12-15 14:25 Asia/Taipei (UTC+08:00) 簽署產物離線驗證
+
+- F12 外掛 Release 封裝使用既有 `SPEECHMESSAGE_PLUGIN_KEYFILE` 金鑰，建置 0 警告、0 錯誤；`sn.exe -vf` 驗證最終 net462 DLL 簽章有效，token `eb830e9196ec76d5`，成品 SHA-256 `0FB1B3165A9743B9B4EF8317C2919C591DB74D29AC27CB3F4CB3AF74B0218024`。金鑰 SHA-256 與完整成品路徑見主工作回執。
+- 不將簽章建置當成 D365 註冊證據。受控父 Action CLI 尚未完成，未註冊、未啟用；六項首次註冊實機證據及回滾讀回未完成。
+- 外部雙模型審查因供應商額度不足未完成，未標記通過。
