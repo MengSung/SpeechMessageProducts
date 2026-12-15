@@ -21,3 +21,17 @@
 2026-12-15 23:29 Asia/Taipei (UTC+08:00)｜完成同 SHA 合併報告後，線 C 再跑 M6 G5-1 TwentyChurchesConcurrentTests 4／4，0 失敗／略過；摘要與完整絕對路徑見 wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md、wp-reports/GS2-M6-彩排報告.md。M2–M5 15 組 196／196 同 SHA 離線測試均通過。M3／M4／M5 owner 報告已透過需要你協助.md 通知 A、B 待補，不擅改他線檔案。F12 父 Action 未註冊／未啟用，獨立錨點、可信 CLI 與六項實機證據不足，apply 維持關閉。
 
 2026-12-15 23:38 Asia/Taipei (UTC+08:00)｜F12 外掛 Release 簽署包以既有金鑰建置及 Strong Name／PluginPackaging 驗證通過；Deployment F12Parent 95 通過、14 略過（未計通過），Platform F12 301／301 通過，完整路徑與 SHA 見 wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md。這些是離線前置，不是 D365 註冊證據。獨立錨點來源、可信 evidence collector、受控 register／verify／rollback CLI 與六項實機證據仍未齊，父 Action apply 保持關閉。
+
+2026-12-16 00:20 Asia/Taipei (UTC+08:00)｜結案、F12 與整合狀態續記
+整合遠端已獨立 fetch，SHA 仍為 facfc4dde29e0f351f09a905fd48398182c8e828；線 C HEAD 7332f3de884e6445e50143bf82909d4b43938301，待整合僅 436f59631、7332f3de8 兩個唯一提交，早先 41 個 patch 估算已過時。線 C 自有 gs2-merge.lock 仍在，無 Git 整合程序；再次執行精確解除命令遭政策拒絕，已在需要你協助.md 以「要你做」列出完整命令與單一路徑，未改走替代方式。整合、推送與遠端回讀尚未完成。
+M2–M5 在 facfc4 同 SHA 離線 196／196、零失敗／略過；同一 SHA 後續 M6 G5-1 5／5、零失敗／略過，完整索引與 TRX 見 wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md、wp-reports/GS2-M6-彩排報告.md。M6 報告中的舊 260bf04 路徑佔位已換成實際 TRX 絕對路徑與 SHA。線 A M5、線 B M3／M4 owner 報告尚未包含 facfc4 同 SHA 測試摘要，因此三份 owner 報告階段仍未齊，等待各自 owner 回寫；不代改他線報告。測試站沒有 facfc4 最新部署／讀回證據，A、B 暫用本機全 Host。
+F12 F12Parent 95 通過、14 略過（不計通過）、Platform 301／301、Clock 10／10 是既有整合 SHA 離線結果；F12 父 Action 尚未註冊／啟用，獨立錨點權威來源、可信 runtime collector 及專用 register／verify／rollback CLI、六項首次註冊與回滾零殘留證據仍未齊，apply 維持關閉。報告 wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md；外部雙模型審查因供應商額度不足未完成。
+目前狀態：第一輪進行中。下一步：先補可獨立完成的 F12 離線缺口與驗證；取得鎖路徑權限後按 02 §5.2 無強推整合兩個提交，跑受影響守門並讀回遠端 SHA；A、B owner 報告齊備後以同一 SHA 重跑 M6，再核算 34 包與第二輪唯一待補列。未達條件前不寫階段完成或最終結案。
+
+2026-12-16 00:29 Asia/Taipei (UTC+08:00)｜F12 HEAD 定向離線複驗
+線 C HEAD 7332f3de884e6445e50143bf82909d4b43938301 透過共同安全入口執行 Deployment.Tests F12Parent Release 95 通過、0 失敗、14 略過；略過不算通過，包含首次註冊證據、時鐘／權限、Published 結構、父子圖與回滾閘門。TRX 絕對路徑及 SHA 見 wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md。無 D365 實機連線或寫入。F12 父 Action 未註冊／啟用，可信 collector、獨立錨點權威與受控 register／verify／rollback CLI 仍未齊，apply 關閉。整合鎖仍受政策阻擋；A/B owner 同 SHA 彩排報告仍待補。第一輪進行中。
+2026-12-16 00:35 Asia/Taipei (UTC+08:00)｜34 包及第二輪清冊暫存盤點
+現行 90 清冊有 34 個 G1–G5 包；狀態計數為「實機待補（已接 D365）」20、「實機待補（資料端未接）」1、「進行中」3、「完成（測試環境實機）」6、「自動測試通過（實機待補）」2、「完成（自動測試通過）」1、「完成（自動測試通過）（縮減）」1。三個進行中為 G1-5、G4-1、G4-2；G4-4 是唯一資料端未接包。第二輪清冊逐列 ID 核對為 A 37、B 39、C 32，聯集 108 個唯一列。此為結案快照預備數，不代表全包已結案。A／B 的 facfc4 同 SHA owner 報告仍缺，M6 同 SHA 離線 5／5 已有回執，待 owner 報告補完後按要求再複驗一次。
+
+2026-12-16 00:39 Asia/Taipei (UTC+08:00)｜Owner 報告追平狀態
+線 A 提交候選報告 `ad0644c2912507202396fc600cf250eb43e161a1` 已補記 facfc4 同 SHA 的 M5 118／118 離線結果與摘要路徑；該候選尚待整合，且 LiveGS2 實機未執行。需要你協助.md 對應 A 列改記「已補候選（ad0644c；待整合）」。線 B 遠端 `gs2/lane-b` 最新 SHA `b6ac655e09b35c8f756930f40505df2ff5185f7d` 的 M3／M4 報告尚無 facfc4 同 SHA 回執，已保留協助列催補。因 B owner 報告未齊，仍需在完整報告後按同一 SHA 再執行 M6；既有 5／5 不被冒稱為次序符合的最終回執。

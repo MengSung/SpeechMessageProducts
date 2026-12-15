@@ -41,12 +41,29 @@
 
 以已驗 WinRM 連線檢查遠端主機名稱為 `D365APP01`。排程／服務名稱未發現 F12 或 clock-anchor 維護者。找到的 `D365-9.1 Service Health Startup` 與 `D365-9.1 Service Health Watchdog` 都執行 `ensure_d365app01_services.ps1`，檔案 SHA-256 `FDE5992BC219731CF5CC12C7EDCCF32FDE211C67A5857A8C44D4F1ABD2E0131F`，未包含 `new_f12clockauthority`、`F12Clock` 或 `ClockAnchor` 維護路徑。Windows Time 與 Hyper-V Time Synchronization 服務為 Running，但本機時間同步狀態不構成已提交到 D365 的獨立 F12 錨點或高水位來源。遠端工作階段於 `finally` 移除；未登入 SQL，未改服務、排程、檔案或 D365。此查核進一步確認獨立錨點 writer／權責與同輪讀回仍缺，F12 apply 保持關閉。
 
-## 2026-12-15 23:37 Asia/Taipei (UTC+08:00)｜F12 簽署包及最新 SHA 離線驗證
+## 2026-12-15 23:37 Asia/Taipei (UTC+08:00)｜F12 簽署包及整合 SHA 離線驗證
 
-以既有 SPEECHMESSAGE_PLUGIN_KEYFILE 完成 F12 專案 Release 簽署與 ILRepack。金鑰檔 SHA-256 $keyHash，未讀取或記錄私鑰內容。合併成品絕對路徑 $dll，SHA-256 $dllHash，PublicKeyToken EB830E9196EC76D5。Windows Strong Name 工具 sn.exe -vf 回報有效；PluginPackaging 離線 PE 檢查 ok=true，strongName、	argetFramework、llowedReferences、
-oNetStandardFacade、
-oDrawing、ssemblyIdentity、12Plugin、size 均 true。此只證明簽署包形狀與簽章有效，不證明 D365 已註冊。
+使用既有環境變數 SPEECHMESSAGE_PLUGIN_KEYFILE 指向的既有簽署金鑰完成 F12 Release 套件建置及 ILRepack。金鑰檔 SHA-256 為 F51F76B1F8987673CF756A1A470E477CD36242D1E14F76A7B7BC2DCCC3D361F8，沒有讀取、輸出或保存私鑰內容。簽署成品絕對路徑為 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/plugins/f12/Release/net462/SpeechMessage.Dynamics.F12.Plugins.dll，檔案長度 896,000 bytes、SHA-256 B6CE71F881497C72BF44847FCE6B4C37F723C0385F8A6E87D9A7766C09BD54FF；既有 PublicKeyToken 為 EB830E9196EC76D5。此為離線封裝與簽署檢查，不代表 D365 已註冊。
 
-同 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 以共用安全入口執行 Deployment F12Parent 定向測試 95 通過、0 失敗、14 略過；TRX $deployTrx，SHA-256 $deployHash。14 略過保持未執行，不計通過。Platform F12 定向測試 301／301 通過、0 失敗／略過；TRX $platTrx，SHA-256 $platHash。兩組均為 Release 離線合成測試。
+同一整合 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 的 Release 定向測試結果如下。略過項不計通過。
 
-尚缺父 Action 可信 runtime evidence collector、獨立時鐘錨點 writer／高水位權威來源及受控 register／verify／rollback CLI；六項首次註冊實機證據與回滾零殘留讀回未完成。apply 維持關閉，沒有 D365 寫入。12/16 21:00 檢查點仍有風險，條件式預估 12/17 18:00，需先取得維運錨點服務權責與同輪讀回。
+| 測試範圍 | 結果 | 完整 TRX 路徑 | SHA-256 |
+| --- | ---: | --- | --- |
+| Deployment F12Parent | 95 通過、14 略過、0 失敗（109 項） | D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/f12-parent-deployment-260bf04-20261215/tests_net10.0_20261215233311.trx | F6274516B2D1690ACB6FB393A4573D3B25262A8CB761821669EA216E03086F0F |
+| Platform F12 | 301／301 通過，0 失敗、0 略過 | D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/f12-platform-260bf04-20261215/tests_net48_20261215233320.trx | 041F373464509F600B8AF6D8619E8693D16B2B636169553F2D4345521C5EA89B |
+| Clock F12 | 10／10 通過，0 失敗、0 略過 | D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/f12-clock-260bf04-20261215/tests_net48_20261215233847.trx | F6A94294930ADAB42214CD3AC40D2373F5342AB76B4B0F68BB9ED18BBD1D7035 |
+
+Deployment 原始測試摘要與「已跳過」清單同存 D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/f12-parent-deployment-260bf04-20261215.log；最終 14 項確為環境閘門跳過，沒有記為通過。以上是 Release 離線合成測試及簽署成品檢查，未連線或寫入 D365。
+
+F12 父 Action 仍未註冊或啟用。可信 runtime evidence collector、獨立時鐘錨點 writer／高水位權威來源及受控 register／verify／rollback CLI 尚未完成，六項首次註冊實機證據與回滾零殘留讀回未完成，apply 維持關閉。12/16 21:00 檢查點仍有風險；條件式最早預估為 12/17 18:00，前提是先取得獨立錨點服務權責與同輪權威讀回。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-16 00:28 Asia/Taipei (UTC+08:00)｜線 C HEAD F12Parent 離線複驗
+
+在線 C HEAD `7332f3de884e6445e50143bf82909d4b43938301` 使用共同安全啟動器執行 Deployment.Tests 的 `F12Parent` 定向 Release 測試。結果 95 通過、0 失敗，14 個明確略過，合計 109；略過項不計通過，包含首次註冊時鐘／零授權、發佈儲存讀回、外掛守門、父子圖讀回及回滾等證據閘門。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-lane-c-7332f3de-20261216\tests_net10.0_20261216002741.trx`，SHA-256 `FF10915D67D3638C860F0F0D400F1B5594BF8F71AD84AC51DC66296C09E6FC6C`。啟動器有效篩選排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2 及 Live；本次沒有 SDK 實機連線或 D365 寫入。
+
+建置期間另有既有 `ToolUtility/Channels/ChannelCredentialExecutor.cs(30,78)` CS8632 可空參考註記警告；F12 測試仍以 95／0／14 完成，警告不在本次改動範圍。F12 父 Action 仍未註冊或啟用，可信 runtime evidence collector、獨立時鐘錨點 writer／高水位來源及專用 register／verify／rollback CLI 未完成。六項首次註冊證據及回滾零殘留讀回仍缺，apply 維持關閉。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-16 00:33 Asia/Taipei (UTC+08:00)｜線 C HEAD Platform 與 Clock 離線複驗
+
+在線 C HEAD `7332f3de884e6445e50143bf82909d4b43938301` 以共同安全啟動器串行完成 Platform Plugins 的 `F12` 定向 Release 301／301 通過、0 失敗、0 略過；TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-platform-lane-c-7332f3de-20261216\tests_net48_20261216003220.trx`，SHA-256 `B0824B1B7BCC197C0C52926F08AC82969C9968CB6ED452312E9E81B3F772B01B`。同專案 `F12WindowsClock` 定向 10／10 通過、0 失敗、0 略過；TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-clock-lane-c-7332f3de-20261216\tests_net48_20261216003151.trx`，SHA-256 `EE54B4D479264179FCFF68E0A5533762156AF57FE0C390E6B1091EAA9101F112`。10 個時鐘測試屬於 301 個 Platform 測試的子集合，不把執行次數相加宣稱為獨立測項。
+
+這兩組都是離線合成測試，未連 D365。它們驗證程式及本機時鐘觀察行為，不證明 goodshepherd20 的獨立時鐘錨點 writer／高水位服務已提交權威資料。父 Action 未註冊／啟用，六項首註冊證據與回滾零殘留讀回未完成，apply 維持關閉。

@@ -88,6 +88,16 @@ M6 的 goodshepherd20 結構依賴使用 2026-12-15 18:51 的既有唯讀 Publis
 
 2026-12-15 23:28 Asia/Taipei (UTC+08:00)｜依完成的 M2–M5 同 SHA 報告重跑 M6
 
-以同 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 透過共同安全入口重跑 G5-1 TwentyChurchesConcurrentTests，4／4 通過、0 失敗、0 略過。TRX 絕對路徑 $m6，SHA-256 $h。此為本機離線合成壓力測試，不連 D365、LINE 或銀行。
+以同 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 透過共同安全入口重跑 G5-1 TwentyChurchesConcurrentTests，4／4 通過、0 失敗、0 略過。TRX 絕對路徑 D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m6-260bf04-after-m2-m5-report-20261215\tests_net10.0_20261215232830.trx，SHA-256 9D0F753E5B090E718552D5D0D17F6C05E3BE3884DE45E46417A4858C370CA35D。此為本機離線合成壓力測試，不連 D365、LINE 或銀行。
 
 這次在完整 M2–M5 同 SHA 報告後執行，次序符合線 C 可負責的離線模擬前置。M3／M4／M5 owner 報告仍待 A、B 原線補回。測試站部署後清理、L2／L3、T01 與同輪資源基線未完成，M6 仍屬模擬部分回執，不能標為最終驗收完成。
+
+## 2026-12-16 00:02 Asia/Taipei (UTC+08:00)｜整合 SHA facfc4 同版 M6 補驗
+
+同一整合 SHA facfc4dde29e0f351f09a905fd48398182c8e828 的 M2–M5 196／196 離線案例完成後，以共同安全入口執行 G5-1。課程三席競爭 1／1、二十教會隔離與資源回復 4／4，合計 5／5 通過、0 失敗、0 略過。summary D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-c/artifacts/test-results/m6-facfc4-20261216/summary.json，SHA-256 B4E50F83A344B91BFEA285DAC9A75BA6FBF68D65D82258E3E0660E35B0CD4589；兩份 TRX 絕對路徑與雜湊見該索引。
+
+這是離線模擬，非 D365／測試站實機驗收。L2／L3、T01、同輪資源首末與精確回收仍待補，手機及核定依 05 列第二輪。M6 保持第一輪模擬待判定，外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-16 00:19 Asia/Taipei (UTC+08:00)｜更正 260bf04 的 M6 TRX 位置
+
+校正上一節曾殘留的未展開變數，原始 TRX 完整路徑為 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m6-260bf04-after-m2-m5-report-20261215\tests_net10.0_20261215232830.trx`，SHA-256 `9D0F753E5B090E718552D5D0D17F6C05E3BE3884DE45E46417A4858C370CA35D`。檔案存在且實際雜湊相符；該結果仍是 260bf04 的離線模擬，不取代最新 facfc4 SHA 的 M6 5／5 回執。
