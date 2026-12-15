@@ -1,4 +1,50 @@
-# GS2 M5 彩排報告｜第一輪模擬先行取證
+# GS2 M5 彩排報告｜第一輪模擬
+
+2026-12-15 20:45 Asia/Taipei (UTC+08:00)｜本次依 05 §4、03 §6–8 與 GS2-M5-彩排腳本.md 登錄第一輪模擬結果。報告和 90 的判定均維持「待判定」，本紀錄不代表使用者判定 M5 通過。
+
+## 執行基準與範圍
+
+| 項目 | 結果 |
+|---|---|
+| 整合程式基準 | `652c92a6197d18744427fb124a5988781e829604`，已核對為本機 `HEAD` 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。 |
+| 本機測試差異 | 相對整合基準只新增 `TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates` 的兩個離線狀態向量，並為測試程式直接使用的 `SpeechMessage.Invoicing` 型別補專案參考。D365 產品程式沒有本次未提交差異。 |
+| 測試站部署 | 測試站沒有本次同 SHA 部署回執，因此沒有宣稱已部署該 SHA。 |
+| 本機全 Host 與 goodshepherd20 | 本次沒有啟動全 Host 或 LiveGS2。線 C 20:36 公告 M5 指派 g190–g199；須在使用前逐碼核對未占用。本輪尚無 F12 建戶／權威交接證據可供核對，不能把預備碼當成已建立測試教會。未開 D365 寫入窗口，沒有建立測試資料或進行其他 D365 寫入。 |
+| 外部互動 | 未呼叫銀行、LINE、真實會友或手機步驟。手機步驟依 05 §4 列第二輪。外部雙模型審查依使用者指示未執行。 |
+| 離線首次執行 | 198 通過、0 失敗、0 略過。完整 TRX 清單與雜湊見 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\first-round-simulation-652c92a61\evidence-index.md`。 |
+| D12 精準複驗 | 另 10 通過、0 失敗、0 略過，獨立列計，不重複併入首次執行。四份 TRX 及完整路徑列於同一 evidence-index.md。另補驗生命週期兩狀態 2／2，TRX `C:\ProgramData\SpeechMessage\evidence\gs2\M5\first-round-simulation-652c92a61\c8-status-vectors_net10.0_20261215204344.trx`，SHA-256 `CF03D9488D514B2CDFF585FD80CDA7F919733E1F252DB6929E07E428645F59F7`. |
+| CR-A-012 離線基線 | `G3LeaveChangeOrderSchemaTests` 10／10 通過。版控基準 `SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json` 存在，SHA-256 `CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02`。本次定向測試沒有三案因基準檔缺失而失敗；沒有改用其他快照。TRX `C:\ProgramData\SpeechMessage\evidence\gs2\M5\first-round-simulation-652c92a61\cr-a-012-baseline-focused_net10.0_20261215204413.trx`，SHA-256 `5DC8743CF027C0EC057F89F59710017BE4915649DDB9B64D99FED16DDEF129F6`. |
+| 資源首末基線 | 未取得。沒有本輪測試教會與同一 Host 的首末取樣，D365 筆數、Hangfire、佇列、Channel 宮格／alias、名額及連線數均不得以零值代替。 |
+
+## c8c5745d1 生命週期狀態規格核對
+
+2026-12-15 20:54 Asia/Taipei (UTC+08:00)｜核對 `c8c5745d1` 將 `new_lifecyclestatus` 宮格準備前置由只接受「進行中」擴為接受「試用中」或「進行中」。規格支持此相容範圍：計畫 `01A_線A工作包.md` 的 G1-3 步驟 3 明定成功啟用後生命週期設為「試用中」，G4-2 則以 G1-3 排定的試用到期工作為前置流程；產品規劃書 v1.1 §10.1 的試用流程素材亦依序呈現試用版宮格、試用中管理與轉正後管理。產品規劃書本身未將選項數值化，因此實際值以 goodshepherd phase 12 schema 為準：「試用中」100000002、「進行中」100000003。修改只允許這兩個 Published 值，未放寬至其他生命週期狀態。
+
+依上述兩個核定狀態補離線向量，現行整合基準下安全入口重跑 2／2 通過，0 失敗、0 略過；TRX 完整路徑 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\first-round-simulation-652c92a61\c8-status-vectors_net10.0_20261215205429.trx`，SHA-256 `D6E900D2D26C2AD60A2F671C9E652847BF79FFDBF54D4FD3C5AC3ECE879C20E0`。
+
+## 八個腳本步驟結果
+
+| 步驟 | 第一輪模擬結果 | 範圍與證據 |
+|---|---|---|
+| 1 D1 帳單 | 離線測試通過 | 假時鐘帳期建立、帳務通知收件人、重播防重與格式驗證。測試名稱包括 `Billing_FullTimelineWithFakeClock`、`Billing_D1...`。完整 TRX 位置見 evidence-index.md。未對測試 Channel 發訊。 |
+| 2 D5 結果 | 離線測試通過 | 成功、已驗簽明確拒絕、缺幣別或逾時的未知分類，未知結果先查原單且不新增扣款。測試名稱包括 `Callback_RejectionRequiresVerifiedOrder`、`Callback_MissingCurrency_IsUnknownWithoutPosting`、`Billing_Unknown_QueryBeforeRetry`、`Billing_Success_TriggersInvoice`。發票使用合成端。 |
+| 3 D8／D11／D12 | 離線測試通過 | 欠費只接受已確認失敗，未知結果保留存取；D12 和舊工作拒絕新增請款。首次測試與 D12 精準複驗分開計數。沒有執行原帳期 D365 寫入。 |
+| 4 次期暫停 | 離線測試通過 | 假時鐘生命週期及租戶範圍測例涵蓋停權及其他教會隔離。實際 S-A／S-M 權威資料未在本輪測試教會讀回。 |
+| 5 恢復 | 第二輪 | 手機操作依指示移第二輪。本輪沒有呼叫銀行或恢復真實教會宮格。 |
+| 6 異常回呼 | 離線測試通過 | 銀行成功但原單不存在、金額／幣別不符與無效驗簽均驗證拒絕入帳及告警資料邊界。只使用合成事件，沒有送銀行請求。 |
+| 7 停試用 | 離線測試通過 | 30 天假時鐘、保留／停止、只清本教會及清理失敗隔離案例通過。未在 g190–g199 建立試用教會或 D365 前置列。 |
+| 8 對帳 | 離線測試通過 | 額度來源隔離、取消與來源錯誤不發布、3.00% 與大於 3.00% 邊界、70%／90% 通知案例通過。未讀 goodshepherd20 同輪帳本或平台快照。 |
+
+## 缺陷與待補
+
+GS2-M5-001 的 D12 狀態缺陷已由 `be683beec` 修正。本次整合基準上的 D12 相關測例與另行精準複驗均通過，詳見 `C:\ProgramData\SpeechMessage\lanes\gs2\彩排缺陷-M5.md`。
+
+未完成的實機證據已列在缺陷紀錄，不以離線通過取代。需待 g190–g199 的 F12 建戶／權威交接後，再依窗口程序執行本機全 Host 或同 SHA 測試站回合，並取得首末資源基線與精確清理讀回。這些資料取得前，90 維持「待判定」。
+
+外部雙模型審查因供應商額度不足未完成，依使用者指示不重試。銀行書面幣別證明、手機及跨包權威仍依第二輪清冊辦理。未知銀行原單未查詢、未重建、未入帳、未配發。
+
+---
+## 歷史先行取證（2026-12-06 起）
 
 2026-12-06 19:09 Asia/Taipei (UTC+08:00)｜帳務、試用、額度與儀表板已有隔離程式回執。G4 正式彩排尚待。
 

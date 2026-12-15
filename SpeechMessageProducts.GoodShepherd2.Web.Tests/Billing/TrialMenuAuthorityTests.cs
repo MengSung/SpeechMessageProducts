@@ -3,8 +3,9 @@
  * 目的與定位：G4-2 透過正式生命週期資料端驗證已入帳的同教會換版才可退役原宮格。
  * 主要流程：共用既有測試的合成組織、Published 欄鍵與嚴格租約，每案獨立準備原扣款與換版工作，
  * 以合成權威模擬外部確認或延期，逐次檢查交易包含四個共用版本及一筆換版建立或更新。
- * 故障注入與驗證：跨教會、未入帳、重複工作、過時欄標、遺失權威或交易衝突不得推進，
- * 成功重入不得二次退役。每次等待外部動作之前都應歸還先前的 SDK 租約。
+ * 故障注入與驗證：跨教會、未入帳、重複工作、過時欄標、遺失權威或交易衝突不得推進；另以兩個
+ * Published lifecycle 選項向量保護試用與正式啟用均可進入換版準備。成功重入不得二次退役。
+ * 每次等待外部動作之前都應歸還先前的 SDK 租約。
  * 使用邊界與維護：物件僅由單一案例擁有，無背景工作、真實憑證、LINE、D365 或付款操作。
  */
 using LineMessagingProcessor.Core.ChannelPool;
@@ -22,6 +23,27 @@ namespace SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing;
 /// <summary>只使用嚴格的合成資料，驗證工作列、外部權威與 Core 的階段契約。</summary>
 public sealed partial class D365TrialLifecycleStoreTests
 {
+    /// <summary>
+    /// 驗證已發布生命週期的兩個合法值都能進入宮格工作準備階段。這是離線合成測試，
+    /// 只使用本案例擁有的 SDK 替身，確保 G1-3 寫入的「試用中」與既有「進行中」
+    /// 都符合 G4-2 的同教會、同 Channel 及版本欄守門，且不代表 D365 實機讀回；兩個資料列分別
+    /// 驗證成功準備交易與工作計畫，避免只測得其中一個合法選項。
+    /// </summary>
+    [Theory]
+    [InlineData(100000002)]
+    [InlineData(100000003)]
+    public async Task TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates(int lifecycleStatus)
+    {
+        var fixture = new MenuFixture("success", lifecycleStatus);
+
+        var claim = await fixture.Store.PrepareDestinationAsync(Scope, Scope.TenantId, default);
+
+        Assert.Equal(TrialLifecycleOutcome.Processing, claim.Outcome);
+        Assert.NotNull(claim.Plan);
+        Assert.Equal(1, fixture.Transactions);
+        Assert.Equal(lifecycleStatus, fixture.LifecycleStatus);
+    }
+
     /// <summary>未入帳或同租戶雙鍵有歧義時不能交由權威選版。錯誤目的地與交易衝突也不能回傳可執行的計畫。</summary>
     [Theory]
     [InlineData("unpaid")]
@@ -114,10 +136,13 @@ public sealed partial class D365TrialLifecycleStoreTests
         internal Entity? Swap { get; private set; }
         /// <summary>外送交易次數含逾時，供驗證禁止盲目重試。</summary>
         internal int Transactions { get; private set; }
+        /// <summary>本案例注入的 account lifecycle 原始選項，讓兩個 Published 向量各自可辨識。</summary>
+        internal int LifecycleStatus { get; }
 
         /// <summary>每個故障只改變一項假設，讓交易、權威及租約的斷言能定位錯誤。</summary>
-        internal MenuFixture(string fault)
+        internal MenuFixture(string fault, int lifecycleStatus = 100000003)
         {
+            LifecycleStatus = lifecycleStatus;
             var tenant = Scope.TenantId;
             var channel = Guid.NewGuid();
             var operation = Guid.NewGuid();
@@ -133,7 +158,7 @@ public sealed partial class D365TrialLifecycleStoreTests
             {
                 RowVersion = "1", ["statecode"] = new OptionSetValue(0), ["new_product"] = "GoodShepherd2",
                 ["new_istenant"] = new OptionSetValue(100000001), ["new_istesttenant"] = new OptionSetValue(100000001),
-                ["new_lifecyclestatus"] = new OptionSetValue(100000003), ["new_channelslot"] = slot.ToEntityReference(),
+                ["new_lifecyclestatus"] = new OptionSetValue(lifecycleStatus), ["new_channelslot"] = slot.ToEntityReference(),
                 ["new_trialgeneration"] = "0000000000000000007"
             };
             Entity Work(string table) => new(table, Guid.NewGuid())

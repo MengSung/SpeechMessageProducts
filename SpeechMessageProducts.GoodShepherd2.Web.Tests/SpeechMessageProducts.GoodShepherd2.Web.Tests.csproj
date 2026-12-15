@@ -24,5 +24,6 @@
     <PackageReference Include="Moq" />
     <PackageReference Include="coverlet.collector" PrivateAssets="all" />
     <ProjectReference Include="..\SpeechMessageProducts.GoodShepherd2.Web\SpeechMessageProducts.GoodShepherd2.Web.csproj" />
+    <ProjectReference Include="..\SpeechMessage.Invoicing\SpeechMessage.Invoicing.csproj" />
   </ItemGroup>
 </Project>
