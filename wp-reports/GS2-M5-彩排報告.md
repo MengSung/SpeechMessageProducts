@@ -101,3 +101,19 @@ TRX 保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-cont
 ## 2026-12-12 共同啟動器離線案例複跑
 
 2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 21:25 Asia/Taipei (UTC+08:00)｜重基至整合 SHA 8dbba57a 的第一輪模擬複驗
+
+已依整合分支最新 SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2`，使用 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 逐項重跑 GS2-M5 腳本涵蓋的離線案例。這次只使用合成資料與本機測試，不連 D365、銀行、LINE，不建立測試教會，也未執行手機步驟。
+
+| 範圍 | 結果 | 證據 |
+|---|---:|---|
+| M2 Web（2 案） | 2／2 通過 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\tests_net10.0_20261215212508.trx`、`C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\tests_net10.0_20261215212511.trx` |
+| M3 Web（2 案） | 2／2 通過 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\tests_net10.0_20261215212514.trx`、`C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\tests_net10.0_20261215212516.trx` |
+| M4 Core／Web | 3 個目標框架與 Web 均通過 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\tests_net10.0_20261215212524.trx`、`C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215212527.trx`、`C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215212529.trx` |
+| M5 Core／Web | 18＋25（net10.0／net48）及 24＋8 通過 | 同目錄 `tests_net10.0_20261215212531.trx`、`tests_net48_20261215212534.trx`、`tests_net10.0_20261215212536.trx`、`tests_net48_20261215212539.trx`、`tests_net10.0_20261215212541.trx`、`tests_net10.0_20261215212545.trx` |
+| 合計 | **125 通過、0 失敗、0 略過** | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\rebase-summary.json`，SHA-256 `8E6F42D4E917DDBEE86063A3634F2BBE3CF0FFF511041B774337C5AC68FD0E7A` |
+
+CR-A-012 基準檔仍使用版控中的 `SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json`。本次重跑未出現因基準缺失的三案失敗，沒有略過，也沒有改用其他快照。若結案守門日後再次出現該三案基準缺失，仍須記為「待線 C 提供基準後重跑」。
+
+M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同 SHA 部署回執及手機步驟，因此 90 的 M5 仍維持「待判定」。
