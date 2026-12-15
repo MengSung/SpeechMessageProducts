@@ -50,3 +50,8 @@ WinRM 唯讀確認 D365APP01 的 CRM Async、Monitoring、Sandbox、Unzip 及 Wi
 彩排分段仍為 M3 線 B g280–g289、M4 線 B g290–g299、M5 線 A g190–g199；測試站未部署 facfc4。M3／M4 owner 報告仍缺同 SHA 回執，M5 已由線 A 提交 ecc547d59 並報告離線 118／118，但 F12 manifest、權威清理入口與同輪資源基線未交付。既有 M6 5／5 不作指定次序結案結果，待 owner 報告齊全後再以同一 SHA 重跑。第一輪未結案。
 2026-12-16 02:13 Asia/Taipei (UTC+08:00)｜線 C 最新整合前置預演
 以目前線 C HEAD `35a3a411550d87c175080a65a1437d36e8062a39` 對整合遠端 `facfc4dde29e0f351f09a905fd48398182c8e828` 重新計算，整合端獨有 1 個提交、線 C 獨有 10 個提交；`git merge-tree --write-tree` exit 0、預覽 tree `cb72808baa4feba5bc576a7c81ce92149485b9b7`，零衝突。這取代先前 7／1 的舊差異數，仍不代表完成整合。自有 `gs2-merge.lock` 未變且無活動 Git 整合程序，移除命令曾遭執行政策拒絕，不改走替代方式。詳細預演回執 `wp-reports/GS2-C-整合前置最新對帳-20261216.md`。下一步：路徑權限開放後依 02 §5.2 重核兩端狀態並整合、讀回遠端 SHA。
+2026-12-16 03:54 Asia/Taipei (UTC+08:00)｜線 C 第一輪結案快照重整與目前阻塞點
+依整合遠端 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` SHA `facfc4dde29e0f351f09a905fd48398182c8e828` 重新轉錄 90 清冊 34 包狀態與報告路徑，並核對三份第二輪清冊共 108 個唯一 R2 編號（A 37、B 39、C 32，重複 0）。結案快照 wp-reports/GS2-第一輪結案.md 已刷新；遠端 90 所列逐包報告路徑 34／34 在本工作樹存在。狀態分布、逐包 SHA、整合祖先關係、M2–M6 模擬結果與暫定 CX 均列於快照，原 2026-12-10 以來歷程保留。
+同 SHA 離線回執仍為 M2–M5 196／196 與 M6 G5-1 5／5，雜湊及完整路徑見 wp-reports/GS2-C-M2-M5同SHA離線彩排複驗-20261215.md 與 wp-reports/GS2-M6-彩排報告.md。線 B 的 M3／M4 owner 報告尚未補 facfc4 同 SHA，故既有 M6 不滿足 owner 報告完成後再跑的次序；90 的 M2–M6 仍為「待判定」。
+整合前置仍未完成：線 C HEAD d9404fb976c464450b7f7feb4c025751bd58076c，整合遠端 facfc4dde29e0f351f09a905fd48398182c8e828，遠端獨有 1、本線獨有 27；自有舊 gs2-merge.lock 解除命令曾遭執行政策拒絕，沒有改用強推或替代整合方式。F12 父 Action 未註冊／啟用，最新唯讀錨點資料列不存在；可信 runtime evidence collector、受控 register／verify／rollback 與六項首次註冊證據未齊，apply 維持關閉。外部雙模型審查因供應商額度不足未完成。第一輪未結案。
+下一步：取得原鎖路徑操作權限後，按 02 §5.2 重核並整合線 C 提交；通知線 B／A 在各自工作樹補齊 M3／M4／M5 owner 報告後，以 facfc4 同 SHA 重跑 M6；F12 先補獨立時鐘錨點權威、runtime evidence 與受控 CLI，證據齊備前不註冊、不啟用。
