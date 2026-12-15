@@ -180,3 +180,7 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 在 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a` 以 `Invoke-Gs2ProjectTest.ps1` 的 LiveGS2／goodshepherd20／WP=M5 安全入口執行唯一 M5 案例。唯一測項回 1 失敗、0 通過、0 略過，因 `GS2_M5_F12_MANIFEST` 未設而由 `ReadManifest()` 拋出 `InvalidOperationException`。堆疊在讀取 manifest 階段結束，未進入 `ApplicationD365LiveTests.OpenConnectionConfiguration`，因此未連線、未寫入 D365，也未呼叫銀行或 LINE。安全入口所建 D365 鎖已確認釋放。
 
 TRX 完整路徑 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\missing-f12-manifest-20261216\tests_net10.0_20261216003815.trx`，SHA-256 `E993A2BDB35CDDA7B653E5B8A72D6DAB5C685BB93984DD2E775CBF708BB10FBF`。這是缺少 F12 前置時的 fail-closed 預檢結果，不計為 M5 通過，也不代表 M5 資料端案例已完成。M5 仍待 F12 父 Action／manifest、g190–g199 測試教會精確清理交接及同輪資源首末基線；90 維持「待判定」。安全入口建置另出現既有 `ChannelCredentialExecutor.cs` CS8632 警告，未宣稱零警告建置。
+
+## 2026-12-16 01:01 Asia/Taipei (UTC+08:00)｜CR-A-012 基準檔結案定向守門
+
+依使用者補充，透過 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 在目前整合基準候選上只執行 `G3LeaveChangeOrderSchemaTests`，Release net10.0 共 10／10 通過、0 失敗、0 略過。版控基準檔 `SpeechMessage.Dynamics.Deployment.Tests/TestData/cr-a-012-published-baseline.json` 存在，SHA-256 `CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02`；測試讀取該固定檔，未使用其他快照。TRX 完整路徑 `C:\ProgramData\SpeechMessage\evidence\gs2\closeout\cr-a-012-baseline-20261216\tests_net10.0_20261216010150.trx`，SHA-256 `424309F1C2C55F88328B326828663FF22908339A240DD79BC3A7ABB5CA0C78E2`。本次沒有出現三案因基準檔缺失而失敗，故「待線 C 提供基準後重跑」條件未觸發。此定向結果不是完整結案守門，也不改變 M5／90 的「待判定」。

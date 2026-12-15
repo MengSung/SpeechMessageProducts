@@ -34,3 +34,6 @@ c8c5745d1 規格說明及兩個離線狀態向量已有報告記錄；依 01A G1
 - 透過安全入口在正式 `gs2-lane-a` 工作樹執行 WP=M5 LiveGS2 唯一案例。因 `GS2_M5_F12_MANIFEST` 未設定，`ReadManifest()` fail closed，1 失敗、0 通過、0 略過；堆疊未進入 D365 組態讀取，沒有 D365 連線或寫入。入口鎖已釋放。
 - TRX `C:\ProgramData\SpeechMessage\evidence\gs2\M5\missing-f12-manifest-20261216\tests_net10.0_20261216003815.trx`，SHA-256 `E993A2BDB35CDDA7B653E5B8A72D6DAB5C685BB93984DD2E775CBF708BB10FBF`。這是前置缺失的安全拒絕證據，不列為 M5 通過或修復完成。
 - 下一步仍為取得 F12 前置及測試教會清理交接、同輪資源基線，並於整合鎖釋放後整合精確清理候選。
+
+
+2026-12-16 01:01 Asia/Taipei (UTC+08:00) 已透過共用安全入口定向重跑 G3LeaveChangeOrderSchemaTests，Release net10.0 10/10 通過，0 失敗、0 略過。CR-A-012 版控基準檔存在且 SHA-256 為 CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02，未使用其他快照。TRX C:\ProgramData\SpeechMessage\evidence\gs2\closeout\cr-a-012-baseline-20261216\tests_net10.0_20261216010150.trx，SHA-256 424309F1C2C55F88328B326828663FF22908339A240DD79BC3A7ABB5CA0C78E2。本次未觸發待線 C 提供基準條件。M5 仍待 F12 前置、教會清理交接及資源首末基線。
