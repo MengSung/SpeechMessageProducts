@@ -4,7 +4,8 @@
 只驗線 A 自有帳期與付款嘗試資料列，不取代 F4、F5、F8、F9 或手機驗收。
 主要流程：先讀取測試程序明確注入的 F12 manifest，核對組織、g190–g199 代碼範圍、
 測試旗標及 Account 主鍵，再以正式 D365BillingAuthority 建立一個遠期測試帳期，
-重播同一業務鍵、讀回原列與付款嘗試，最後用主鍵、教會、業務鍵及 RowVersion 精確清理。
+重播同一業務鍵、讀回原列與付款嘗試，最後只按本輪帳期主鍵／方案標記及付款嘗試主鍵／商戶單號
+核對 RowVersion，並在同一 ExecuteTransactionRequest 精確清理兩列，避免範圍查詢刪除其他資料。
 信任邊界與隔離：manifest 路徑必須位於 ProgramData 的 M5 證據目錄，呼叫端不能用本文
 選擇組織或教會；所有資料都固定在 goodshepherd20 與 manifest 指定教會，不能讀取或改動其他教會。
 測試程序不讀 User Secrets 以外的測試值，不呼叫銀行、LINE 或正式環境；付款結果只建立未傳輸的合成測試嘗試。
@@ -45,7 +46,8 @@ public sealed class M5BillingLiveTests(ITestOutputHelper output)
 
     /// <summary>
     /// 只在 F12 已交付且標記為測試教會時執行 M5 自有資料端閉環。
-    /// 遠期月份與伺服器產生的 plan code 讓重跑不會碰到既有帳期。
+    /// 遠期月份與本輪 plan code 作為額外所有權核對；資料列仍以穩定帳期主鍵識別，
+    /// 若既有或競爭資料不符合本輪全部欄位，測試必須停止且不可刪除該列。
     /// </summary>
     [Fact]
     public async Task M5_BillingCycleAndAttempt_CreateReplayReadbackAndExactCleanup()
@@ -78,7 +80,8 @@ public sealed class M5BillingLiveTests(ITestOutputHelper output)
             D365BillingAuthority.RequirePublishedBillingCycleShape(service);
             D365BillingAuthority.RequirePublishedPaymentAttemptShape(service);
             Assert.Empty(ReadPeriods(service, manifest.AccountId, input.Period.ToString()).Entities);
-            Assert.Empty(ReadAttempts(service, cycleId, cycle.OrderNo, attemptId).Entities);
+            Assert.Empty(ReadPeriodById(service, cycleId).Entities);
+            Assert.Empty(ReadAttemptById(service, attemptId).Entities);
             return true;
         }, ct);
 
@@ -98,8 +101,30 @@ public sealed class M5BillingLiveTests(ITestOutputHelper output)
             GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
             {
                 VerifyManifestAccount(service, manifest);
-                Assert.Single(ReadPeriods(service, manifest.AccountId, input.Period.ToString()).Entities);
-                Assert.Single(ReadAttempts(service, cycleId, cycle.OrderNo, attemptId).Entities);
+                var periodRows = ReadPeriodById(service, cycleId).Entities;
+                var periodRow = Assert.Single(periodRows);
+                Assert.Equal(manifest.AccountId, periodRow.GetAttributeValue<EntityReference>("new_tenantid")?.Id);
+                Assert.Equal(cycleId.ToString("N"), periodRow.GetAttributeValue<string>("new_name"));
+                Assert.Equal(input.Period.ToString(), periodRow.GetAttributeValue<string>("new_periodkey"));
+                Assert.Equal(input.PlanCode, periodRow.GetAttributeValue<string>("new_plancode"));
+                Assert.Equal(input.BillableContacts, periodRow.GetAttributeValue<int>("new_membercount"));
+                Assert.Equal(decimal.ToInt32(input.Due.Amount), periodRow.GetAttributeValue<int>("new_amount"));
+                Assert.Equal(input.Due.Currency, periodRow.GetAttributeValue<string>("new_currency"));
+                Assert.Equal(input.TimeZoneId, periodRow.GetAttributeValue<string>("new_timezoneid"));
+                Assert.Equal(100000000, periodRow.GetAttributeValue<OptionSetValue>("new_periodstatus")?.Value);
+                Assert.Equal("0000000000000000001", periodRow.GetAttributeValue<string>("new_businessversion"));
+                Assert.False(periodRow.GetAttributeValue<bool>("new_timelineopened"));
+                Assert.NotEqual(default, periodRow.GetAttributeValue<DateTime>("new_dueon"));
+                _ = Assert.IsType<long>(periodRow["versionnumber"]);
+                var attemptRows = ReadAttemptById(service, attemptId).Entities;
+                var attemptRow = Assert.Single(attemptRows);
+                Assert.Equal(manifest.AccountId, attemptRow.GetAttributeValue<EntityReference>("new_tenantid")?.Id);
+                Assert.Equal(cycleId, attemptRow.GetAttributeValue<EntityReference>("new_billingperiodid")?.Id);
+                Assert.Equal(1, attemptRow.GetAttributeValue<int>("new_attemptno"));
+                Assert.Equal(cycle.OrderNo, attemptRow.GetAttributeValue<string>("new_merchantorderno"));
+                Assert.Equal(100000002, attemptRow.GetAttributeValue<OptionSetValue>("new_outcome")?.Value);
+                Assert.Equal(100000000, attemptRow.GetAttributeValue<OptionSetValue>("new_transportstate")?.Value);
+                _ = Assert.IsType<long>(attemptRow["versionnumber"]);
                 output.WriteLine("M5 LiveGS2 Create=1 Replay=1 Readback=1 BankRequests=0");
                 return true;
             }, ct);
@@ -109,12 +134,37 @@ public sealed class M5BillingLiveTests(ITestOutputHelper output)
             using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
             {
-                var periods = ReadPeriods(service, manifest.AccountId, input.Period.ToString());
-                var attempts = ReadAttempts(service, cycleId, cycle.OrderNo, attemptId);
+                var periods = ReadPeriodById(service, cycleId);
+                var attempts = ReadAttemptById(service, attemptId);
+                Assert.InRange(periods.Entities.Count, 0, 1);
+                Assert.InRange(attempts.Entities.Count, 0, 1);
+                if (periods.Entities.Count == 1)
+                {
+                    var row = periods.Entities[0];
+                    Assert.Equal(manifest.AccountId, row.GetAttributeValue<EntityReference>("new_tenantid")?.Id);
+                    Assert.Equal(cycleId.ToString("N"), row.GetAttributeValue<string>("new_name"));
+                    Assert.Equal(input.Period.ToString(), row.GetAttributeValue<string>("new_periodkey"));
+                    Assert.Equal(input.PlanCode, row.GetAttributeValue<string>("new_plancode"));
+                }
+                if (attempts.Entities.Count == 1)
+                {
+                    var row = attempts.Entities[0];
+                    Assert.Equal(manifest.AccountId, row.GetAttributeValue<EntityReference>("new_tenantid")?.Id);
+                    Assert.Equal(cycleId, row.GetAttributeValue<EntityReference>("new_billingperiodid")?.Id);
+                    Assert.Equal(1, row.GetAttributeValue<int>("new_attemptno"));
+                    Assert.Equal(cycle.OrderNo, row.GetAttributeValue<string>("new_merchantorderno"));
+                }
+                var cleanup = new ExecuteTransactionRequest
+                {
+                    Requests = new OrganizationRequestCollection(),
+                    ReturnResponses = false
+                };
                 foreach (var row in attempts.Entities.Concat(periods.Entities))
-                    service.Execute(ExactDelete(row));
+                    cleanup.Requests.Add(ExactDelete(row));
+                if (cleanup.Requests.Count > 0) service.Execute(cleanup);
+                Assert.Empty(ReadPeriodById(service, cycleId).Entities);
+                Assert.Empty(ReadAttemptById(service, attemptId).Entities);
                 Assert.Empty(ReadPeriods(service, manifest.AccountId, input.Period.ToString()).Entities);
-                Assert.Empty(ReadAttempts(service, cycleId, cycle.OrderNo, attemptId).Entities);
                 output.WriteLine("M5 LiveGS2 Cleanup=1 Remaining=0");
                 return true;
             }, cleanup.Token);
@@ -165,15 +215,24 @@ public sealed class M5BillingLiveTests(ITestOutputHelper output)
         return service.RetrieveMultiple(query);
     }
 
-    /// <summary>以帳期主鍵、商戶單號與嘗試主鍵交集限制付款嘗試讀回及清理。</summary>
-    private static EntityCollection ReadAttempts(IOrganizationService service, Guid cycleId, string orderNo, Guid attemptId)
+    /// <summary>以正式帳期主鍵讀回本輪列，讓清理不會將教會／月份範圍的其他帳期當成本輪資料。</summary>
+    private static EntityCollection ReadPeriodById(IOrganizationService service, Guid cycleId)
+    {
+        var query = new QueryExpression("new_billingperiod") { TopCount = 2,
+            ColumnSet = new ColumnSet("new_name", "new_tenantid", "new_periodkey", "new_plancode", "new_membercount",
+                "new_amount", "new_currency", "new_dueon", "new_timezoneid", "new_periodstatus", "new_businessversion",
+                "new_timelineopened", "versionnumber") };
+        query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycleId);
+        return service.RetrieveMultiple(query);
+    }
+
+    /// <summary>僅以正式付款嘗試主鍵讀回完整歸屬，再在呼叫端逐欄驗證，避免以範圍條件隱藏衝突列。</summary>
+    private static EntityCollection ReadAttemptById(IOrganizationService service, Guid attemptId)
     {
         var query = new QueryExpression("new_paymentattempt") { TopCount = 2,
-            ColumnSet = new ColumnSet("new_billingperiodid", "new_merchantorderno", "versionnumber") };
-        query.Criteria = new FilterExpression(LogicalOperator.And);
+            ColumnSet = new ColumnSet("new_tenantid", "new_billingperiodid", "new_merchantorderno", "new_attemptno",
+                "new_outcome", "new_transportstate", "versionnumber") };
         query.Criteria.AddCondition("new_paymentattemptid", ConditionOperator.Equal, attemptId);
-        query.Criteria.AddCondition("new_billingperiodid", ConditionOperator.Equal, cycleId);
-        query.Criteria.AddCondition("new_merchantorderno", ConditionOperator.Equal, orderNo);
         return service.RetrieveMultiple(query);
     }
 
