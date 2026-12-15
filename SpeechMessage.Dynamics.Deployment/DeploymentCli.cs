@@ -25,6 +25,7 @@
  * inspect-contact-bindings 核對相同測試複本與正式教會查閱，只輸出 CR-A-007 既有綁定計數。
  * inspect-f8-roles 只在同一複本盤點 C-038 的 F8 角色代碼與狀態計數。
  * inspect-f12-principals 限 goodshepherd20 唯讀盤點啟用主體及安全角色，輸出含身分資料的受限清冊。
+ * inspect-f12-clock-authority 限 goodshepherd20 讀取唯一 F12 錨點列與建立／更新者識別，不驗證獨立 writer 權威。
  * grant-f12-minimal-role 僅在明確窗口內建立 F12 最小測試角色、指派固定兩個允許主體，並以 CallerId 驗證拒絕主體；失敗時精確回收本次資源。
  * rollback-f12-failed-role 僅回收已記錄的 2026-12-15 goodshepherd20 失敗嘗試三筆角色複本與唯一執行者關聯，須在獨立通知窗口使用並完成零殘留讀回。
  * plan-gs2-channel-slot-icons 唯讀計畫只涵蓋 C-016 固定測試複本及三個圖檔；apply-gs2-channel-slot-icons 持組織鎖重驗同一計畫，再進入獨立的定向發布。
@@ -354,7 +355,10 @@ internal static partial class DeploymentCli
         if (args[0] == F8RoleInventoryCommand)
             return RunF8RoleInventory(args, target, connector, output, report, cancellationToken);
 
-        // F12 首次註冊前只盤點主體與角色，命令自身拒絕所有額外旗標與非 goodshepherd20 目標。
+        // F12 唯讀盤點命令各自固定複本與資料範圍，拒絕額外旗標及非 goodshepherd20 目標。
+        if (args[0] == F12ClockAuthorityInventoryCommand)
+            return RunF12ClockAuthorityInventory(args, target, connector, output, report, cancellationToken);
+
         if (args[0] == F12PrincipalInventoryCommand)
             return RunF12PrincipalInventory(args, target, connector, output, report, cancellationToken);
 
@@ -1045,6 +1049,7 @@ internal static partial class DeploymentCli
         output.WriteLine("          inspect-contact-bindings --org goodshepherd20 (read-only)");
         output.WriteLine("          inspect-f8-roles --org goodshepherd20 (read-only)");
         output.WriteLine("          inspect-f12-principals --org goodshepherd20 (read-only; protected identity data)");
+        output.WriteLine("          inspect-f12-clock-authority --org goodshepherd20 --output <protected-json> (read-only; anchor author readback)");
         output.WriteLine("          grant-f12-minimal-role --org goodshepherd20 --window-open GS2-C-F12-ROLE-GRANT --output <protected-json>");
         output.WriteLine("          rollback-f12-failed-role --org goodshepherd20 --window-open GS2-C-F12-ROLE-ROLLBACK --output <protected-json>");
         output.WriteLine("          plan --org <name> --switch-to off|shadow|live");

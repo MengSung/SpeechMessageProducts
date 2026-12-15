@@ -47,7 +47,7 @@ internal static partial class DeploymentCli
     private const int F12RoleAssignmentPageSize = 1_000;
     private const int F12RoleAssignmentMaximumRows = 10_000;
     private const int F12RoleAssignmentMaximumPages = 10;
-    private const string F12PrincipalInventoryEvidenceRoot = @"C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214";
+    internal const string F12PrincipalInventoryEvidenceRoot = @"C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214";
 
     /// <summary>固定唯讀命令先核實組織，再借用一次 SDK 租約完成盤點並輸出完整結果。</summary>
     /// <param name="args">只接受命令與固定測試組織參數。</param>
@@ -116,7 +116,7 @@ internal static partial class DeploymentCli
     }
 
     /// <summary>只接受固定受保護資料夾中的新檔名，並驗證無連結路徑與封閉的 Windows ACL。</summary>
-    private static bool TryValidateEvidencePath(string candidate, out string fullPath)
+    internal static bool TryValidateEvidencePath(string candidate, out string fullPath)
     {
         fullPath = string.Empty;
         if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(candidate))
@@ -125,7 +125,7 @@ internal static partial class DeploymentCli
         var path = Path.GetFullPath(candidate);
         if (!string.Equals(Path.GetDirectoryName(path), root, StringComparison.OrdinalIgnoreCase) ||
             !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path),
-                @"\A(?:principals|f12-role-grant)-[0-9]{8}-[0-9]{6}\.json\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                @"\A(?:principals|f12-role-grant|clock-authority)-[0-9]{8}-[0-9]{6}\.json\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             return false;
 
         var current = new DirectoryInfo(root);

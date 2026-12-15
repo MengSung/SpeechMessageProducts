@@ -1,0 +1,35 @@
+# F12 時鐘錨點資料列唯讀讀回
+
+查核時間為 2026-12-16 01:45 Asia/Taipei (UTC+08:00)。
+
+## 實機讀回
+
+使用 Deployment Release 命令 `inspect-f12-clock-authority --org goodshepherd20`，固定核對複本並只查 `new_f12clockauthority.new_name = D365APP01`。結果為 `exists=false`、`rows=[]`。Published metadata 雖已有錨點表與 Active key，本次 goodshepherd20 目前沒有對應資料列，因此無法讀回 createdby、modifiedby、modifiedonbehalfby、版本或高水位。
+
+受限原始回執完整路徑為 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\clock-authority-20261216-014500.json`，SHA-256 `F38EF713C7A2E4B323D4085B1FD28B6A9F00B624DAA9856DC48106AC020026A4`。工具摘要明確標示 `ReadbackOnly_IndependentWriterNotVerified`。本次只讀 SDK，沒有 D365 寫入、SQL 登入或 VM／服務變更。
+
+## 唯讀盤點入口與測試
+
+新增固定 goodshepherd20 的 `inspect-f12-clock-authority` 唯讀入口，受限證據只輸出至 ACL 封閉資料夾。查詢有固定實體、節點名稱、欄位清單及最多兩列上限。欄位形狀不符、重複列、非 UTC 時間或錯誤複本均拒絕完整回執。資料列作者只可辨識 Dataverse 身分，不能證明獨立 writer 或維運權威，命令輸出與此回執均不作此推論。
+
+共用安全啟動器 F12 定向 Release 結果為 168 通過、14 略過、0 失敗。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-all-deployment-20261216-0148\tests_net10.0_20261216014304.trx`，SHA-256 `5FEA8539C1ED0BE3DE19F5BAAA46401ABB62CDA4593A569A9313C4066B4C8ED2`。14 個現場證據閘門略過，不計通過。`python tools/RepoQuality/check_file_documentation.py` 結果 3,587 檔、0 失敗；`git diff --check` 通過。Release 建置有既存 `ChannelCredentialExecutor.cs(30,78)` CS8632 警告，與本次變更無關。
+
+## 結案影響與下一步
+
+F12 父 Action 未註冊、未啟用，apply 維持關閉。需維運提供並安裝核准的獨立錨點 writer／高水位來源，成功建立資料列後，才能核對作者、版本、新鮮度及獨立權威，繼續可信 runtime collector、受控 register／verify／rollback 與六項首次註冊證據。不存在錨點資料列是已證實缺口，不能以本機時鐘或手填 JSON 替代。
+
+整合遠端仍為 `facfc4dde29e0f351f09a905fd48398182c8e828`。線 C 待整合 7 個提交，遠端另有 1 個提交，`git merge-tree --write-tree` 預演零衝突；實際整合受線 C 自有逾時 `gs2-merge.lock` 刪除權限政策拒絕而未執行，請依需要你協助.md 待處理列解除後按 02 §5.2 整合，不強推。
+
+M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候選報告有 `facfc4` 同 SHA M5 118／118 離線旁證，但 LiveGS2 前置仍未齊。B 的 owner 報告仍無 `facfc4` 同 SHA M3／M4 回執。測試站沒有 `facfc4` 部署讀回，A、B 暫以本機全 Host。M3／M4／M5 owner 報告補齊後，線 C 再按序重跑同 SHA M6；現有 M6 5／5 回執不提前作為指定次序的最終結案結果。
+
+外部雙模型審查因供應商額度不足未完成，沒有標示為通過。第一輪尚未結案。
+
+## 補充驗證
+
+2026-12-16 01:49 Asia/Taipei (UTC+08:00)｜Deployment.Tests 全部離線安全篩選 Release 測試完成。4,483 通過、52 略過、0 失敗；略過項不計通過。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\deployment-tests-f12-clock-20261216-0150\tests_net10.0_20261216014936.trx`，SHA-256 `0725A71F6F15955E855A92C1E94CE14FAC2541855B889A3A84B304F4B548E5BB`。這是 Deployment 專案全套離線測試，不是全方案守門。
+
+文件說明守門 3,587 檔、0 失敗，`git diff --check` 通過；本次 C# 檔案均為 UTF-8 無 BOM、CRLF、檔尾 CRLF。建置僅見既存 ChannelCredentialExecutor CS8632 警告。
+
+## 全套部署測試最終複驗（取代先前初跑結果）
+
+2026-12-16 01:56 Asia/Taipei (UTC+08:00)｜修正測試中系統 createdon/modifiedon 可保留 Local Kind 的斷言後，Deployment.Tests 全部離線安全篩選 Release 為 4,484 通過、52 略過、0 失敗。先前初跑因錯把稽核時間種類當成錨點 UTC 條件而有 1 項測試失敗，不作最終結果；最新全套複驗取代該初跑數字。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\deployment-tests-f12-clock-final-20261216-0205\tests_net10.0_20261216015628.trx`，SHA-256 `E78B8BBE02E286EC63FC3739593809C2224B5DC440D154075EAEAB01E916B522`。
