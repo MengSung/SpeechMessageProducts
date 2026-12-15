@@ -19,7 +19,7 @@
  * G3 單次續作先重播原取樣完成收據及雙來源，另產生供規劃審閱的剩餘工作與未驗 UI 定義。
  * G3 實測欄觀察另保留原未完成狀態。當輪證據在原件核對後須再驗相同完整雙來源與五表 UI，才輸出可審閱剩餘計畫。
  * CX-034 的唯讀及合批規劃都要求原帳戶雙鍵與並行能力，合批另核固定來源。
- * CR-A-012 另以專用 scope 驗 goodshepherd20 的 G3-4 baseline，並逐項拒絕未列欄鍵、更新或刪除操作。
+ * CR-A-012 另以專用 scope 驗 goodshepherd20 的 G3-4 baseline，並逐項拒絕未列欄鍵、更新或刪除操作；其同表 new_eventkind 只容許 CR-A-016 明列的三個已發布額外值，不把它們算入 CR-A-012 新增計畫。
  * 固定續作須重驗原件與本輪雙來源後才重算剩餘計畫，普通 CLI 的依據及守門保持獨立。
  * G5 問卷候選只針對同一測試複本與既有 G3/G4 先決條件，會拒絕匿名資料或其反向查閱漂移。
  * CR-A-015 lifecycle-persistence phase 將 String(19) 世代僅限於固定 goodshepherd20 候選，並把計畫操作限於 account 世代欄與五張旁表的新增／納入。
@@ -294,8 +294,10 @@ internal static class SchemaPlanner
                 else
                 {
                     if (!Matches(field, actual, expected.IsNew && expected.Audit)) Conflict(expected.LogicalName + "." + field.LogicalName);
-                    if (field.Type == "choice" && definition.PhaseScope == SchemaAddOnlyScope.Option &&
-                        !expandChoice && !MatchesLocalChoices(field, actual))
+                    if (field.Type == "choice" &&
+                        (definition.PhaseScope == SchemaAddOnlyScope.Option || definition.PhaseScope == G3LeaveChangeOrder.Scope) &&
+                        !expandChoice && !MatchesLocalChoices(field, actual) &&
+                        !G3LeaveChangeOrder.MatchesPublishedEventKindExpansion(expected, field, actual))
                         Conflict(expected.LogicalName + "." + field.LogicalName + " choice values");
                     if (field.Type == "choice")
                         foreach (var option in field.Options.Where(option => !actual.Options.Contains(option.Value)))

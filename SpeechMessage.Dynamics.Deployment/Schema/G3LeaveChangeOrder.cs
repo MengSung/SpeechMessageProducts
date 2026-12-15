@@ -3,7 +3,7 @@
  *
  * 目的與定位：限定 CR-A-012 G3-4 差勤交易結構的 goodshepherd20 只新增清冊，供 SchemaFiles、Planner、CLI 與 Engine 共用。
  * 主要流程：精確驗五個目標實體、欄位、型別、Choice、UserOwned／Audit／Concurrency 與 Active key；以當輪 Published metadata
- * 驗現有請假／停班表及 G3 前置，並將已存在的 new_leaveoutbox.new_payload 限定為選填 Audit Memo(4000)。合批路由把來源定義正規化回本專用 scope，逐項比對專用 plan 操作後才允許附上 CR-A-012 來源編號。
+ * 驗現有請假／停班表及 G3 前置，並將已存在的 new_leaveoutbox.new_payload 限定為選填 Audit Memo(4000)。同一 outbox 另有 CR-A-016 已核准的 12 個獨立派送子欄，基線只接受其精確型別與政策；不得將其視為 CR-A-012 欄位或放寬未知欄守門。合批路由把來源定義正規化回本專用 scope，逐項比對專用 plan 操作後才允許附上 CR-A-012 來源編號。
  * 信任邊界與生命週期：只操作由部署 CLI 已核對的 goodshepherd20 純值 snapshot，不讀業務列、不持有 SDK 或租約、不跨命令快取。
  * 失敗處理：欄位碰撞、既有欄型或鍵漂移、payload RequiredLevel／稽核／長度不符、未知 key 狀態、錯誤組織、額外操作與缺失前置均整批拒絕。
  * 驗證方式：合成 schema／snapshot／plan 測試注入額外欄、長度擴張、錯鍵序與跨組織候選；測試不代表 D365 發布讀回。
@@ -36,6 +36,24 @@ internal static class G3LeaveChangeOrder
     private static readonly Guid GoodshepherdOrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
     private static readonly string[] EntityNames =
         ["new_blockeddate", "new_leaverequest", "new_leaveattachment", "new_leavef9receipt", "new_leaveoutbox"];
+    /// <summary>只接受 CR-A-016 已核准的 outbox 子事件欄名與平台型別；基線門只讀這份精確 allowlist，不將其納入 CR-A-012 部署操作。</summary>
+    private static readonly Dictionary<string, (string Type, int? MaxLength, string Behavior, string Format)> CrA016OutboxFields =
+        new(StringComparer.Ordinal)
+        {
+            ["new_blockedeventid"] = ("string", 36, "", ""),
+            ["new_blockedpayload"] = ("memo", 4000, "", ""),
+            ["new_blockeddeliverystate"] = ("string", 16, "", ""),
+            ["new_blockedleaseid"] = ("string", 36, "", ""),
+            ["new_blockedleaseuntil"] = ("datetime", null, "UserLocal", "DateAndTime"),
+            ["new_blockedretryon"] = ("datetime", null, "UserLocal", "DateAndTime"),
+            ["new_calendareventid"] = ("string", 36, "", ""),
+            ["new_calendarpayload"] = ("memo", 4000, "", ""),
+            ["new_calendardeliverystate"] = ("string", 16, "", ""),
+            ["new_calendarleaseid"] = ("string", 36, "", ""),
+            ["new_calendarleaseuntil"] = ("datetime", null, "UserLocal", "DateAndTime"),
+            ["new_calendarretryon"] = ("datetime", null, "UserLocal", "DateAndTime")
+        };
+    private static readonly int[] CrA016EventKindOptions = [100000003, 100000004, 100000005];
     private static readonly string[] BlockedDateFields = ["new_blockeddatekey"];
     private static readonly string[] LeaveRequestFields =
         ["new_requestkey", "new_deputycontactid", "new_startdate", "new_enddate", "new_businessversion", "new_timezoneid"];
@@ -204,7 +222,8 @@ internal static class G3LeaveChangeOrder
             var expectedFields = entity.Fields.Select(field => field.LogicalName).ToHashSet(StringComparer.Ordinal);
             var unexpectedFields = current.Fields.Where(field => field.Type != "Virtual" && field.LogicalName != current.PrimaryId &&
                     field.LogicalName.StartsWith("new_", StringComparison.Ordinal) && !expectedFields.Contains(field.LogicalName) &&
-                    !IsExpectedLookupNameProjection(entity, field))
+                    !IsExpectedLookupNameProjection(entity, field) &&
+                    !IsExpectedCrA016OutboxField(entity.LogicalName, field))
                 .ToArray();
             if (unexpectedFields.Length != 0)
                 throw new InvalidDataException("CR-A-012 schema scope rejected an unlisted published field on " +
@@ -284,6 +303,20 @@ internal static class G3LeaveChangeOrder
         ("new_leaveattachment", "new_ak_leaveattachment_id") => key.Attributes.SequenceEqual(["new_attachmentid"]),
         _ => false
     };
+
+    /// <summary>CR-A-012 規劃可讀取原三值及 CR-A-016 明列三個新增值；未知值、重複值或全域選項仍拒絕。</summary>
+    internal static bool MatchesPublishedEventKindExpansion(SchemaEntity entity, SchemaField expected, SchemaFieldState actual)
+    {
+        if (entity.LogicalName != "new_leaveoutbox" || expected.LogicalName != "new_eventkind" ||
+            expected.Type != "choice" || actual.ChoiceIsGlobal != false) return false;
+
+        var original = expected.Options.Select(option => option.Value).Order().ToArray();
+        if (!original.SequenceEqual([100000000, 100000001, 100000002])) return false;
+        var published = actual.Options;
+        var values = published.ToHashSet();
+        return published.Count == values.Count && original.All(values.Contains) &&
+            values.Except(original).All(value => CrA016EventKindOptions.Contains(value));
+    }
 
     private static bool IsAllowedInclude(SchemaOperation operation, SchemaEntity? entity, SchemaEntityState? current)
     {
@@ -422,6 +455,18 @@ internal static class G3LeaveChangeOrder
         }
 
         return false;
+    }
+
+    /// <summary>只放行 CR-A-016 明列於同一 outbox 的 12 個 Published 子事件欄，且逐項比對型別、稽核、長度及日期政策。</summary>
+    private static bool IsExpectedCrA016OutboxField(string entityName, SchemaFieldState actual)
+    {
+        if (entityName != "new_leaveoutbox" ||
+            !CrA016OutboxFields.TryGetValue(actual.LogicalName, out var expected)) return false;
+
+        return actual.Type == expected.Type && actual.MaxLength == expected.MaxLength && actual.Required == "None" &&
+            actual.Secured == false && actual.Managed == false && actual.Audit == true && actual.Targets.Count == 0 &&
+            actual.Behavior == expected.Behavior && actual.Format == expected.Format && actual.Options.Count == 0 &&
+            actual.ChoiceIsGlobal is null && actual.Minimum is null && actual.Maximum is null;
     }
 
     /// <summary>Dataverse Contact 的讀音投影欄固定為 450 字，Account 則沿用 160 字；其他目標不產生讀音投影。</summary>
