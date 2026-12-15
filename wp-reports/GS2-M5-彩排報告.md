@@ -185,3 +185,27 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 線 A 隔離候選 SHA `1bd7562f4c73ca514ce5eebe00b3eb9ad8f48c00` 的 M5 受影響離線測項與 CR-A-012 基準定向守門共 14／14 通過、0 失敗、0 略過；其中固定版控基準 `SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json` 的守門為 10／10。該基準檔 SHA-256 `CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02`。四份 TRX 位於 `C:\Users\Administrator\.codex\worktrees\gs2-g1-1-candidate\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m5-resume-20261216\`，逐項完整路徑及 SHA-256 見本報告 01:27 記錄。這是隔離候選證據，尚未整合；沒有改用其他快照。本次沒有三案因 CR-A-012 基準缺失而失敗，故「待線 C 提供基準後重跑」條件未觸發。若結案守門日後確實出現這三案缺件失敗，仍按使用者指示原樣記錄並等待線 C 基準後重跑，不略過、不替換。
 
 M5 LiveGS2 前置仍未具備。F12 manifest 缺席時，安全入口在 D365 連線前拒絕，失敗回執 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\missing-f12-manifest-20261216\tests_net10.0_20261216003815.trx`；未建教會、未寫 D365、未呼叫銀行或 LINE。首末資源基線仍未取得，不以零值代替；手機步驟列第二輪。90 維持「待判定」，M5 尚未達第一輪標準。
+## 2026-12-16 05:20 Asia/Taipei (UTC+08:00)｜M5 第一輪模擬正式回填
+
+本節補記 M5 可由線 A 執行的第一輪模擬步驟，並取代前文尚未執行 M5 LiveGS2 的當前狀態。最新整合遠端基底為 facfc4dde29e0f351f09a905fd48398182c8e828。同 SHA 測試站部署讀回不存在，依使用者指示改用本機完整 Program.BuildApplication Host。執行工作樹為線 A 候選 24d25ef58c8c4e0689c702495a0375b92455ee23，該提交以 facfc4dde 為祖先；LiveGS2 測試檔執行時 SHA-256 為 55010AD19901445AE13DA26C757EADB37065DC2DA6695F78213BB097C844BCFF。此為本機候選全 Host 結果，不表示測試站已部署同 SHA。
+
+| 項目 | 結果與範圍 |
+|---|---|
+| D1 帳單 | 離線模擬及 M5 自有帳期列 LiveGS2 通過；付款嘗試為 0，未偽造未開啟帳期的 D1／D5 狀態。 |
+| D5 結果 | 成功、明確拒絕、結果未知及未知先查原單的離線合成案例通過；未呼叫銀行。 |
+| D8／D11／D12 | 延用已驗同帳期時間軸與 D12 修正回執，不重跑通過案例。 |
+| 次期暫停 | 離線生命週期與教會隔離案例通過；未改真實教會權限。 |
+| 恢復 | 手機步驟列第二輪，本輪未執行。 |
+| 異常回呼 | 無原單、金額／幣別不符與驗簽失敗的離線向量拒絕入帳；未呼叫外部付款平台。 |
+| 停試用 | 延用假時鐘與範圍隔離回執；本次 M5 LiveGS2 未建立或停用試用權限。 |
+| 對帳 | 延用來源隔離與邊界向量；本輪未讀取或改寫平台帳本。 |
+
+M5 自有表 LiveGS2 於 2026-12-16 05:06 Asia/Taipei (UTC+08:00) 通過 1／1。TRX D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\artifacts\test-results\m5-live-final-20261216\tests_net10.0_20261216050617.trx，SHA-256 40B5D0A8D7C3848EAAF69539D4489CBFE158ED128401A054D27C2EA52BB8FC94。結構化回執 C:\ProgramData\SpeechMessage\evidence\gs2\M5\live-a393c4697e184952b8f838d461c7c408\receipt.json，SHA-256 AC064E51EC36000B7919D726D4A58B3C5F8B0FAD7839FA61629DC6FF858A650E。正式 D365BillingAuthority 建立、重播、逐欄讀回並以 RowVersion 精確清理 new_billingperiod，本包列殘留為 0；本案例未建立 new_paymentattempt。付款分類由離線向量覆蓋，未呼叫銀行或 LINE。
+
+資源首末數據記於同一回執。Webhook queue、作用中 Dataverse lease、排程工作、推播批次計數均為 0，清理後與 Host 停止後維持為 0。連線池起始 Idle／Leased／Waiting 為 0／0／0；Host 停止後、唯一連線容器 dispose 前為 Idle=1、Leased=0、Waiting=0，取得／歸還 5／5。其後 connectionProvider.DisposeAsync 關閉連線池擁有者，後續 GetMetrics() 拋出 ObjectDisposedException。D365 本包帳期與付款嘗試在案例前及清理後均為 0。未取得 Hangfire、Channel 宮格／alias、名額或其他教會的全站取樣，本報告不將其寫成零。
+
+g190 為本輪合成測試教會。M5 列清理後，以正式 Deployment test-tenant CLI 執行租戶清理，exit code 0，回覆 Test tenant cleanup completed; only the verified tenant scope was removed.，manifest 已移除。租戶清理回執 C:\ProgramData\SpeechMessage\evidence\gs2\M5\live-a393c4697e184952b8f838d461c7c408\tenant-cleanup.json。沒有推播真實會友。
+
+CR-A-012 仍用版控基準 SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json，SHA-256 CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02。本次沒有三案因基準缺失而失敗；若結案守門日後實際出現該三案失敗，須記為「待線 C 提供基準後重跑」，不略過、不替換快照。
+
+M2 報告已核對符合 05 §4、03 §6 與 §8 的第一輪模擬標題、逐步結果、手機第二輪與待判定要求，無缺口，不補跑。90 的 M5 彩排結果維持待判定，並註明「第一輪模擬完成；手機步驟與使用者判定在第二輪」。這不代表 M5 使用者最終判定，也不代表線 A 第一輪已完成。
