@@ -184,3 +184,20 @@ TRX 完整路徑 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\missing-f12-manif
 ## 2026-12-16 01:01 Asia/Taipei (UTC+08:00)｜CR-A-012 基準檔結案定向守門
 
 依使用者補充，透過 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 在目前整合基準候選上只執行 `G3LeaveChangeOrderSchemaTests`，Release net10.0 共 10／10 通過、0 失敗、0 略過。版控基準檔 `SpeechMessage.Dynamics.Deployment.Tests/TestData/cr-a-012-published-baseline.json` 存在，SHA-256 `CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02`；測試讀取該固定檔，未使用其他快照。TRX 完整路徑 `C:\ProgramData\SpeechMessage\evidence\gs2\closeout\cr-a-012-baseline-20261216\tests_net10.0_20261216010150.trx`，SHA-256 `424309F1C2C55F88328B326828663FF22908339A240DD79BC3A7ABB5CA0C78E2`。本次沒有出現三案因基準檔缺失而失敗，故「待線 C 提供基準後重跑」條件未觸發。此定向結果不是完整結案守門，也不改變 M5／90 的「待判定」。
+
+---
+
+## 2026-12-16 01:27 Asia/Taipei (UTC+08:00)｜候選 SHA 最新離線向量與 CR-A-012 基準守門
+
+本次在候選提交 1bd7562f4c73ca514ce5eebe00b3eb9ad8f48c00 使用 tools/RepoQuality/Invoke-Gs2ProjectTest.ps1 定向重跑 M5 受影響案例及 CR-A-012 基準守門。結果如下：Core Billing_FullTimelineWithFakeClock net10.0／net48 各 1／1，Web TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates 2／2，Deployment G3LeaveChangeOrderSchemaTests 10／10；合計 14／14 通過、0 失敗、0 略過。這是離線測試，不代表 D365 實機或 M5 彩排通過。
+
+| 測項 | 結果 | TRX 完整路徑 | SHA-256 |
+|---|---|---|---|
+| Core 帳期時間軸 net10.0 | 1／1 | C:\Users\Administrator\.codex\worktrees\gs2-g1-1-candidate\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m5-resume-20261216\tests_net10.0_20261216012644.trx | 8026C902AA5BCACB92F51B99B513AB75B296956D6F3FD429086B1D7DF55097A3 |
+| Core 帳期時間軸 net48 | 1／1 | C:\Users\Administrator\.codex\worktrees\gs2-g1-1-candidate\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m5-resume-20261216\tests_net48_20261216012646.trx | D016498CD242F1B136A996EBE9BDEF04697F5AE906469AD6A050AC271C2C6AD4 |
+| Web 試用／生命週期兩狀態 net10.0 | 2／2 | C:\Users\Administrator\.codex\worktrees\gs2-g1-1-candidate\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m5-resume-20261216\tests_net10.0_20261216012702.trx | BAF3D7270E7BE52732111F9173423B29DE744EA198B22C1398FB6C404FDFF6AA |
+| CR-A-012 基準 schema 守門 | 10／10 | C:\Users\Administrator\.codex\worktrees\gs2-g1-1-candidate\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m5-resume-20261216\tests_net10.0_20261216012714.trx | 81D952547A958809926EC0FDD04A144720D8951556E71B2CB0D9036BC0B4A34A |
+
+CR-A-012 版控基準檔 SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json 存在。本次 10／10 中沒有三案因基準缺失失敗，因此不記為「待線 C 提供基準後重跑」，也沒有使用其他快照。若後續結案守門實際出現該三案缺件失敗，依使用者指示原樣記為待線 C 提供基準後重跑，不略過或替換快照。
+
+安全入口建置輸出包含既存 ToolUtility\Channels\ChannelCredentialExecutor.cs CS8632 nullable 註記警告；本次不宣稱零警告建置。M5 F12 manifest 目前未配置，唯一 LiveGS2 案例因此尚不能進入 D365 組態或連線階段；未建測試教會、未寫 D365、未呼叫銀行／LINE。M5 同 SHA 測試站部署、Codex 本機全 Host 實機步驟、F12 建戶與權威清理交接、D365／佇列／Hangfire／Channel 宮格與 alias／名額／連線數首末資源基線，以及精確清理讀回仍未完成。手機列第二輪。90 維持「待判定」，M5 尚未達第一輪標準。外部雙模型審查因供應商額度不足未完成，沒有重試或標記通過。

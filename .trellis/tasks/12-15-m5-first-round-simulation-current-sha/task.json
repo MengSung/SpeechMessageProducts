@@ -5,8 +5,8 @@
   "complexity": "M",
   "risk": "medium",
   "domain": "product",
-  "currentPhase": "review",
-  "nextAction": "整合鎖釋放後依 02 §5.2 合併 M5 精確清理修正；待線 C 提供 F12 manifest／測試教會清理交接及資源首末基線後，開窗口執行 M5 LiveGS2",
+  "currentPhase": "implementation",
+  "nextAction": "整合鎖仍由線 C 持有，先保全並推送候選；F12 manifest／父 Action 權威清理交接與資源首末基線交付後，開寫入窗口重跑 M5 LiveGS2，僅補未完成步驟",
   "createdAt": "2026-12-15T22:25:00+08:00",
   "branch": "codex/gs2-lane-a-g1-integration-candidate"
 }
