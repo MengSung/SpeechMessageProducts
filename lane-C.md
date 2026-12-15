@@ -59,3 +59,6 @@ WinRM 唯讀確認 D365APP01 的 CRM Async、Monitoring、Sandbox、Unzip 及 Wi
 2026-12-16 04:16 Asia/Taipei (UTC+08:00)｜F12 HEAD 18d12f722 離線複驗
 目前線 C HEAD `18d12f722290e8327762632d1921c456fac02e25` 的 F12 離線 Release 測試已重跑：Deployment F12Parent 95 通過、14 略過、0 失敗；Platform F12 301／301；F12WindowsClock 10／10。略過不計通過。完整 TRX 絕對路徑與 SHA 見 `wp-reports/GS2-C-F12-clock-authority-row-readback-20261216.md`。未連線／寫入 D365。父 Action 未註冊、未啟用，apply 仍關閉，因獨立時鐘錨點 writer／高水位權威讀回、可信 runtime collector、受控 CLI 及六項首註冊證據未齊。整合遠端仍為 `facfc4dde29e0f351f09a905fd48398182c8e828`，本線有 29 個獨有提交、遠端有 1 個獨有提交；自有逾時合併鎖解除曾遭執行政策拒絕，未強推或改走替代方式。M3／M4 owner 報告尚未引用同 SHA 結果，M6 不標最終順序完成。外部雙模型審查因供應商額度不足未完成。
 可驗證下一步：在政策允許解除線 C 自有過期鎖後，先重核鎖、Git 程序及兩端 SHA，再按 02 §5.2 不強推整合；線 B 補齊 M3／M4 owner 同 SHA 報告且線 A M5 報告整合後，再以該共同 SHA 重跑 M6。F12 必須先取得獨立錨點 writer 權責與高水位權威讀回，才續受控首次註冊流程。
+2026-12-16 04:20 Asia/Taipei (UTC+08:00)｜整合候選唯讀預演
+線 C HEAD `8f3bdc8bd4e3bfa1e801e242a06e156d4a158be8`，整合遠端與共享樹 `facfc4dde29e0f351f09a905fd48398182c8e828`；本線獨有 30 個提交、遠端獨有 1 個。唯讀 merge-tree 預演成功、無衝突，候選 tree `386eaa2ff010644cde8e790e91662100798a900e`。共享樹乾淨；自有 gs2-merge.lock 仍記 12/15 22:50，無 Git 整合程序。解除命令先前遭政策拒絕，未移鎖、未實際合併、未推送。詳細回執 `wp-reports/GS2-C-整合候選唯讀預演-20261216.md`。未追蹤 D365變更單.md 保留原樣。外部雙模型審查因供應商額度不足未完成。
+下一步：取得原鎖路徑解除權限後重新核對現況，再依 02 §5.2 無強推整合、跑必要守門並讀回遠端 SHA；在此之前不改走替代路徑。
