@@ -69,3 +69,8 @@ Platform.Plugins.Tests 的 F12 結果 301／301 通過、0 略過、0 失敗。T
 ## 2026-12-16 06:18 Asia/Taipei (UTC+08:00)｜最新唯讀時鐘錨點重驗
 
 部署工具 `inspect-f12-clock-authority --org goodshepherd20` 已成功取得 SDK 唯讀回執。結果 `exists=false`、`rows=[]`，完整回執為 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\clock-authority-20261216-061800.json`，SHA-256 `AD68044CE97C4675E378582BA8D0F7BDB80EB8E6DFE8E87DE309CD389A4CA8BE`。此結果證明目前沒有可讀回的 `new_f12clockauthority` 資料列，不能建立獨立時鐘權威或高水位來源證據；沒有 D365 寫入，F12 首次註冊／apply 維持關閉。
+## 2026-12-16 06:19 Asia/Taipei (UTC+08:00)｜目前 HEAD F12Parent 歷史原件離線定向複驗
+
+使用共同安全入口 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1`，以已核對的兩份 CX-034 歷史原件設定 `GS2_CX034_OPTIONS_EVIDENCE` 與 `GS2_CX034_REGISTRATION_EVIDENCE`，有效篩選排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2、Live。Deployment.Tests Release 結果為 109／109 通過、0 失敗、0 略過。
+
+TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-0619\tests_net10.0_20261216060522.trx`，SHA-256 `7B2AD6440029A2EE8678E255673CB8FDEF7F741EBD7759269267FE71B8E916F6`。這是已核對歷史證據的離線能力重播，不代表目前 goodshepherd20 已註冊或啟用 F12 父 Action，也不補足獨立時鐘 writer／高水位資料列、runtime evidence collector 或六項實機證據；F12 apply 維持關閉。
