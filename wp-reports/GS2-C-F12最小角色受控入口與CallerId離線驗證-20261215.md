@@ -57,7 +57,7 @@
 
 ## 2026-12-15 04:40 Asia/Taipei (UTC+08:00)｜F12 失敗角色複本回收與唯讀零殘留讀回
 
-04:38 首次啟動命令因重複 --org 在組織白名單入口拒絕，未建立 SDK 連線，未寫 D365，且未產生所列回執；通知紀錄已更正。04:40 依受限 CLI 正確參數在持有 	est-env-d365.lock 的窗口內執行固定目標 ollback-f12-failed-role，回收三筆已核對的根／子 BU 角色複本，exit=0；隨即執行 inspect-f12-principals 唯讀盤點，exit=0。清理回執 $cleanup，SHA-256 $cleanupHash，狀態 erified-zero-residual、移除 3 筆、oleAndAssignmentReadbackZero=true。唯讀盤點 $inventory，SHA-256 $inventoryHash，確認三個指定帳號各自直接角色數為 0、F12 有效權限數為 0；三個固定 RoleId 均不存在於盤點，所有三個 subject 的 matchingPrivilegeIds 空。共用鎖已釋放，窗口已通知結束。沒有重新指派角色、註冊 Action 或啟用 F12。
+04:38 首次啟動命令因重複 --org 在組織白名單入口拒絕，未建立 SDK 連線且未寫 D365，先前誤列的回執已更正。04:40 以受限 CLI 的正確參數於 goodshepherd20 窗口執行 rollback-f12-failed-role，exit=0，精確回收三筆已核對的角色複本並讀回零殘留。回收回執 C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\f12-role-grant-20261215-044000.json，SHA-256 B3414A2EC57D013F5AA7176943D1316C9B93EC06DA5E8CA5D8E3B0212E761080，狀態 verified-zero-residual，removedRoleIds=3，roleAndAssignmentReadbackZero=true。獨立唯讀清冊 C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261215-044100.json，SHA-256 24ECDAEC253F2ED151268C9E12459EE39AD7FD000787D450A26C426C3E7AD68A，確認三個指定帳號直接角色與有效 F12 權限皆為零、失敗 RoleId 不存在。共用鎖已釋放並公告窗口結束；沒有重新授權、註冊 Action 或啟用 F12.
 
 外部雙模型審查因供應商額度不足未完成，未標為通過。
 
@@ -131,3 +131,9 @@ Microsoft Learn 將 `ReplacePrivilegesRoleRequest` 說明為以 `Privileges` 內
 
 
 最終文件註解同步後，共用安全入口 Release 定向再次 22／22 通過、零失敗、零略過；TRX D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-denied-caller-d365-fault-final-20261215\tests_net10.0_20261215065412.trx SHA-256 966D7A95C74AA55DFB243BCEE4CCC278E9C6859BFA5907BEA0022AE66D7AF5F0.
+
+## 2026-12-16 00:44 Asia/Taipei (UTC+08:00)｜既有 F12 測試帳號與最小角色唯讀複核
+
+使用部署工具 `inspect-f12-principals --org goodshepherd20` 唯讀核對本次三個測試主體。完整受限清冊 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\principals-20261216-004100.json`，SHA-256 `59C5639CBA7D4ECC2330A509B1E9632609A3E237D46CF85E134528D812B994B0`。三個帳號均已啟用、非目前連線主體且 accessmode 為 User；`gs2f12exec` 與 `gs2f12op` 各僅有單一角色 `GS2 F12 最小測試讀取`，該角色只有一項 Global `prvReadnew_f12execute`；兩者有效 F12 權限各 1。`gs2f12deny` 無角色、有效 F12 權限 0。這符合既有單一讀取角色與拒絕者零權限狀態，因此本次沒有重複指派或調整角色。
+
+此結果只驗證身分與權限，沒有呼叫父 Action、沒有 CallerId 父子交易測試，也沒有 D365 寫入。父 Action 尚未註冊／啟用，六項首次註冊證據、可信 runtime evidence collector、獨立時鐘錨點 writer／高水位來源及受控 register／verify／rollback CLI 仍未齊，apply 維持關閉。

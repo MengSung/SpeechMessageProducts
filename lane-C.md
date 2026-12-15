@@ -35,3 +35,5 @@ F12 F12Parent 95 通過、14 略過（不計通過）、Platform 301／301、Clo
 
 2026-12-16 00:39 Asia/Taipei (UTC+08:00)｜Owner 報告追平狀態
 線 A 提交候選報告 `ad0644c2912507202396fc600cf250eb43e161a1` 已補記 facfc4 同 SHA 的 M5 118／118 離線結果與摘要路徑；該候選尚待整合，且 LiveGS2 實機未執行。需要你協助.md 對應 A 列改記「已補候選（ad0644c；待整合）」。線 B 遠端 `gs2/lane-b` 最新 SHA `b6ac655e09b35c8f756930f40505df2ff5185f7d` 的 M3／M4 報告尚無 facfc4 同 SHA 回執，已保留協助列催補。因 B owner 報告未齊，仍需在完整報告後按同一 SHA 再執行 M6；既有 5／5 不被冒稱為次序符合的最終回執。
+2026-12-16 00:46 Asia/Taipei (UTC+08:00)｜F12 測試身分唯讀讀回
+在未持有 D365 寫入窗口的情況下，使用核准部署工具 inspect-f12-principals 對 goodshepherd20 唯讀複核。三個指定帳號均為啟用、非目前連線主體；執行者與操作者各具一個單權限 GS2 F12 最小測試讀取角色（有效 `prvReadnew_f12execute` 各 1），拒絕者零角色、零有效 F12 權限。受限清冊完整路徑與 SHA 記於 wp-reports/GS2-C-F12最小角色受控入口與CallerId離線驗證-20261215.md。符合目標，不重複指派，未寫入 D365。父 Action 尚未註冊／啟用，CallerId 父子交易測試與六項實機證據未齊。已通知線 A 保持 LiveGS2 不啟動，待父 Action 前置完成再接手。
