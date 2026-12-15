@@ -16,3 +16,12 @@
 - 新增 M5BillingLiveTests，正式資料端測項具備 F12 manifest 守門、組織／測試旗標／g190–g199 核對、同鍵重播、RowVersion 精確清理及零殘留斷言。
 - Release Web.Tests 建置 0 警告／0 錯誤，文件說明守門 3,586／0；ListTests 列出唯一 WP=M5 LiveGS2 案例，尚未執行寫入。
 - 外部雙模型審查因供應商額度不足未完成，依指示不呼叫或重試。
+
+2026-12-16 02:40 Asia/Taipei (UTC+08:00)｜最新本地驗證
+
+- M5 精確清理修正已於 `e528ca2ddc853bf77b6be9a3b44aba6ca61b525c` 推送線 A 遠端；測試 Web 狀態案例 2／2 通過。
+- F4 九值生命週期現行基線測試 30／30、ScheduledJobScopeValidator 49／49 通過。
+- G4-2 四 authority 的完整 Host 組合測試 1／1 通過；此為離線、合成 SDK lease 測試，證明缺契約時受控錯誤且不回 503，不代表 D365 實機寫入。
+- 文件說明守門 3,586 檔／0 失敗。Release 建置輸出含既存 `ChannelCredentialExecutor.cs` CS8632 警告。
+- 外部雙模型審查因供應商額度不足未完成，未呼叫或重試，不能記為通過。
+- M5 LiveGS2 尚待線 C 交付 F12 manifest、測試教會及權威清理交接與同輪資源首末基線；90 維持「待判定」。

@@ -6,7 +6,7 @@
   "risk": "medium",
   "domain": "product",
   "currentPhase": "review",
-  "nextAction": "等待線 C 提供 F12 manifest／父 Action 權威清理交接後，執行 M5 LiveGS2 並取得資源首末基線",
+  "nextAction": "F12 manifest／測試教會清理交接及同輪資源基線到位後，執行唯一 M5 LiveGS2 測項並完成 90 判定",
   "createdAt": "2026-12-15T22:25:00+08:00",
   "branch": "codex/gs2-a-annual-1214"
 }
