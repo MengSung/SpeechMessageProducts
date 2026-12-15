@@ -149,3 +149,11 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 ## 2026-12-16 00:24 Asia/Taipei (UTC+08:00)｜M5 新入口整合後校正
 
 線 A 的 M5 自有資料端案例已隨提交 `facfc4dde29e0f351f09a905fd48398182c8e828` 整合。這個 SHA 的 Release Web.Tests 建置為 0 警告／0 錯誤，安全入口 `ListTests` 列出 `SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing.M5BillingLiveTests.M5_BillingCycleAndAttempt_CreateReplayReadbackAndExactCleanup`。前次 f264bf0 的「無 WP=M5 案例」盤點已由此入口取代，不重複列計測試結果；本次仍未執行 LiveGS2，因 F12 manifest／父 Action 權威清理交接及同輪資源基線未備。M5 與 90 仍為「待判定」。
+
+## 2026-12-16 01:55 Asia/Taipei (UTC+08:00)｜facfc4 同版離線證據與結案基準核對
+
+線 C 在整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828` 以共用安全入口完成 M2–M5 離線案例 196／196 通過、0 失敗、0 略過，其中 M5 118／118。摘要完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-m5-facfc4-20261215\summary.json`，SHA-256 `9C80596A3F9E675685F999F0EEAFA19DD4D7AF0B162AFBAAC0BBB0DC4539B869`。這是離線合成證據，沒有測試教會或 D365 寫入，不能替代 M5 LiveGS2。
+
+線 A 隔離候選 SHA `1bd7562f4c73ca514ce5eebe00b3eb9ad8f48c00` 的 M5 受影響離線測項與 CR-A-012 基準定向守門共 14／14 通過、0 失敗、0 略過；其中固定版控基準 `SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json` 的守門為 10／10。該基準檔 SHA-256 `CE1CD74979CB4498D6DDD3F1E0E715A1C6E21317EBDDEAF5FF7E1E42787D4D02`。四份 TRX 位於 `C:\Users\Administrator\.codex\worktrees\gs2-g1-1-candidate\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m5-resume-20261216\`，逐項完整路徑及 SHA-256 見本報告 01:27 記錄。這是隔離候選證據，尚未整合；沒有改用其他快照。本次沒有三案因 CR-A-012 基準缺失而失敗，故「待線 C 提供基準後重跑」條件未觸發。若結案守門日後確實出現這三案缺件失敗，仍按使用者指示原樣記錄並等待線 C 基準後重跑，不略過、不替換。
+
+M5 LiveGS2 前置仍未具備。F12 manifest 缺席時，安全入口在 D365 連線前拒絕，失敗回執 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\missing-f12-manifest-20261216\tests_net10.0_20261216003815.trx`；未建教會、未寫 D365、未呼叫銀行或 LINE。首末資源基線仍未取得，不以零值代替；手機步驟列第二輪。90 維持「待判定」，M5 尚未達第一輪標準。
