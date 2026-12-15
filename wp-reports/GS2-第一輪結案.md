@@ -9,7 +9,7 @@
 
 整合前置目前未完成：整合遠端為 `facfc4dde29e0f351f09a905fd48398182c8e828`，線 C 為 `d9404fb976c464450b7f7feb4c025751bd58076c`，遠端／本線提交差異為遠端獨有 1、本線獨有 27；此前 merge-tree 預演無衝突不等於已整合。自有舊 `gs2-merge.lock` 的解除命令曾遭執行政策拒絕，未使用強推或替代整合路徑。測試站沒有本輪最新整合 SHA 的部署讀回。
 
-F12 父 Action 尚未註冊或啟用。goodshepherd20 唯讀讀回顯示獨立時鐘錨點資料列不存在；可信 runtime evidence collector、受控 register／verify／rollback CLI、父子交易回滾驗證及六項首次註冊實機證據未齊，apply 保持關閉。這是結案阻擋項，不以離線回放代替。
+F12 父 Action 尚未註冊或啟用。goodshepherd20 唯讀讀回顯示獨立時鐘錨點資料列不存在；可信 runtime evidence collector、受控 register／verify／rollback CLI、父子交易回滾驗證及六項首次註冊實機證據未齊，apply 保持關閉。12/16 21:00 檢查點有風險；目前條件式最早預估為 12/17 18:00，前提是維運交付獨立錨點 writer 權責與已提交高水位讀回。若該來源未交付，完成時間無法可靠估計。這是結案阻擋項，不以離線回放代替。
 
 ## 34 個工作包狀態快照
 
