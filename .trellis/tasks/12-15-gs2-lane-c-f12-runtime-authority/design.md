@@ -1,17 +1,23 @@
-# 技術設計
+# F12 V2 技術設計
 
-## 邊界
+## 執行權威邊界
 
-本次先補強 `F12MinimalRoleGrant.Apply` 失敗時的診斷資料，避免 AggregateException 只留下外層型別。角色指派和 CallerId 驗證仍由部署 CLI 在單次 goodshepherd20 SDK lease 內完成；helper 仍負責補償回滾，CLI 只在 ACL 封閉的回執保存 fault 明細。
+`F12ParentV2Plugin.Execute` 是唯一組合根。每次同步根交易建立一份 `IOrganizationService` 借用與一份 `F12DataverseRuntimeAuthority`，建立後只供該次呼叫使用。provider 不接受 `InputParameters`、`SharedVariables`、使用者輸入、靜態快取或任意 JSON 作為權威，不保存跨請求狀態。
 
-## 診斷流程
+執行資格依序由正式 D365 來源重驗，包括 WhoAmI／固定 goodshepherd20、根同步交易與動詞、原案回合清冊、Custom API 唯一繫結及 ExecutePrivilege、實際 caller 權限、發佈中 schema/key、獨立時鐘錨點，以及可查證的帳戶與原案清理基線。每一項的來源與 SDK 查詢形狀須由現有類別、Published metadata 和合成故障測試核對後才實作；無法取得獨立證據的條件維持拒絕。
 
-每次 Apply 的 operation-local attempt 在進入 SDK 操作前更新 stage 與預期 request type。失敗時將固定名稱的診斷欄位附加至同一例外的 `Data`，不替換例外、不攜帶帳號名稱或呼叫者提供的內容。CLI 將例外樹以固定最大節點數投影到受限 JSON，對訊息與 trace 分別設上限，遞迴處理 AggregateException 與 OrganizationServiceFault.InnerFault。一般標準輸出維持固定拒絕摘要。
+`PrepareAccountRemoval` 只依同一回合的正式保留列、原帳戶 ID、版本、原案鍵與可列舉的精確資源指紋判斷是否可刪除。`CleanupMatchesBaseline` 必須查詢原案所有納管資源，確認原帳戶及本輪暫存列均已按範圍清理。不能以單一帳戶不存在或 caller 提供的 SHA 代替完整基線。
 
-## 安全與生命週期
+## 註冊與回滾流程
 
-`Attempt` 只活於單次同步 Apply 呼叫，不放入 static、快取或背景工作。補償使用既有不可取消 token 並先確認本次 RoleId 和關聯。回執只能寫入既有 ACL 驗證路徑，FileStream 由 CLI 獨占並 Dispose。診斷只在受限回執保存平台原文，大小有固定上限；無法保存時維持原失敗，禁止盲目重試。
+受控 CLI 使用固定 goodshepherd20 目標、固定 manifest／簽署 DLL、一次性窗口確認及 ACL 封閉的 `CreateNew` 取證目錄。先唯讀盤點七類保留名稱、外掛 identity、權限和完整 Published metadata。僅在所有占名範圍明確為零、原件完整、同一核准 SHA 重算一致時，按固定順序建立五個 Custom API、request／response 欄及其同步父外掛繫結。
 
-## 相容性
+建立後使用獨立 SDK lease 讀回每個正式 ID 及完整欄鍵。再按五動詞執行專用允許／拒絕、父子交易與故障注入案例。每案以獨立 lease 比對執行前後的完整資源基線。任何失敗時停止後續案例，僅按本次建立的正式 ID 反向回收，不觸碰既有元件，最後獨立讀回七類元件零殘留。成功案例全部通過前不回報啟用。
 
-成功角色必須仍只含一個 Global Read 權限，拒絕者不得指派。未知 SDK fault 仍使流程失敗並回滾。現有命令參數與 CallerId finally 清空行為不變。
+註冊 API 若因平台語意只可提供 Custom API 主處理器而不能建立一般 step，須以 SDK metadata／官方可驗行為確認實際同步交易路徑，不建立額外或重複 step。此處仍只允許核定的新 F12 元件。
+
+## 故障與資源
+
+SDK、服務、同步交易由平台唯一擁有，provider 不 Dispose 或另開連線。每個查詢有 TopCount／固定 ColumnSet／唯一主鍵與完整結果界限。D365 寫入每個窗口先公告，窗口結束時釋放鎖並通知線 A、B。apply 結果不確定時不盲目重送，先用獨立唯讀匯出和現場元件 ID 對帳。
+
+外部雙模型審查因供應商額度不足未完成，僅做本機審查與測試，不能標記審查通過。

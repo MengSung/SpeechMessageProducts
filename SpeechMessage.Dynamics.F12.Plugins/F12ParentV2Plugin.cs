@@ -31,7 +31,9 @@ public sealed class F12ParentV2Plugin : IPlugin
                 factory.CreateOrganizationService(context.UserId) is not { } service)
                 throw Rejected();
 
-            F12ParentDispatch.RunV2WithPersistedGrant(context, service, new F12RuntimeEvidence(service, context));
+            var authority = new F12DataverseRuntimeAuthority(service, context);
+            F12ParentDispatch.RunV2WithPersistedGrant(context, service,
+                new F12RuntimeEvidence(service, context, authority));
         }
         catch (InvalidOperationException error) when (error.Message.StartsWith("GS2_F12_", StringComparison.Ordinal))
         {

@@ -9,6 +9,7 @@
 */
 using System;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 
 namespace SpeechMessage.Dynamics.Platform.Plugins.F12;
 
@@ -16,8 +17,20 @@ namespace SpeechMessage.Dynamics.Platform.Plugins.F12;
 internal static class F12ReservationProjection
 {
     internal const string Table = "new_f12reservation";
+    private static readonly string[] ReadColumns =
+    [
+        "new_name", "new_applicationguid", "new_applicationversion", "new_code", "new_reserveoperation",
+        "new_operatorguid", "new_roundguid", "new_purpose", "new_status", "new_generation", "new_clockepoch",
+        "new_lastutc", "new_expiresutc", "new_accountguid", "new_accountversion", "new_accounttestflag",
+        "new_createoperation", "new_createexpectedgeneration", "new_confirmoperation", "new_confirmexpectedgeneration",
+        "new_confirmgeneration", "new_receiptguid", "new_confirmedutc", "new_cleanupoperation",
+        "new_cleanupexpectedgeneration", "versionnumber"
+    ];
     private const int BaseOption = 100000000;
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
+
+    /// <summary>每次建立獨立 SDK 投影，避免呼叫端修改共用 ColumnSet 或跨交易保留欄位集合。</summary>
+    internal static ColumnSet ReadColumnSet() => new(ReadColumns);
 
     /// <summary>以正式 GUID 及固定選項保存全列純值。明列空值以便條件式更新能清除已退休回執。</summary>
     internal static Entity Write(F12Reservation row)

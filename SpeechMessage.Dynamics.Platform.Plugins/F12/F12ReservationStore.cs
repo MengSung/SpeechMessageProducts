@@ -21,16 +21,6 @@ internal sealed class F12ReservationStore
     private const string Table = F12ReservationProjection.Table;
     private const string PrimaryKey = "new_f12reservationid";
     private static readonly Guid OrganizationId = new("ec4d281b-bbe7-f111-8cce-00155d007916");
-    private static readonly string[] Projection =
-    [
-        "new_name", "new_applicationguid", "new_applicationversion", "new_code", "new_reserveoperation",
-        "new_operatorguid", "new_roundguid", "new_purpose", "new_status", "new_generation", "new_clockepoch",
-        "new_lastutc", "new_expiresutc", "new_accountguid", "new_accountversion", "new_accounttestflag",
-        "new_createoperation", "new_createexpectedgeneration", "new_confirmoperation", "new_confirmexpectedgeneration",
-        "new_confirmgeneration", "new_receiptguid", "new_confirmedutc", "new_cleanupoperation",
-        "new_cleanupexpectedgeneration", "versionnumber"
-    ];
-
     private readonly IOrganizationService service;
     private readonly IPluginExecutionContext context;
     private Entity? observed;
@@ -79,7 +69,7 @@ internal sealed class F12ReservationStore
             F12ReservationProjection.Read(observed) != row)
             throw Rejected();
         var next = row with { Generation = checked(row.Generation + 1) };
-        observed = F12ReservationRowClaim.Run(service, context, observed, new ColumnSet(Projection));
+        observed = F12ReservationRowClaim.Run(service, context, observed, F12ReservationProjection.ReadColumnSet());
         if (F12ReservationProjection.Read(observed) != next)
             throw Rejected();
         claimed = next;
@@ -110,7 +100,7 @@ internal sealed class F12ReservationStore
     {
         if (id == Guid.Empty || claimed is not null)
             throw Rejected();
-        var query = new QueryExpression(Table) { TopCount = 2, ColumnSet = new ColumnSet(Projection) };
+        var query = new QueryExpression(Table) { TopCount = 2, ColumnSet = F12ReservationProjection.ReadColumnSet() };
         query.Criteria.AddCondition(column, ConditionOperator.Equal, value);
         var rows = service.RetrieveMultiple(query);
         if (rows is null || rows.MoreRecords || rows.Entities.Count > 1)
@@ -122,7 +112,7 @@ internal sealed class F12ReservationStore
     /// <summary>以相同 SDK 事務讀回完整純值，缺欄或任何漂移都由投影拒絕。</summary>
     private Entity ReadBack(F12Reservation row)
     {
-        var actual = service.Retrieve(Table, row.Id, new ColumnSet(Projection));
+        var actual = service.Retrieve(Table, row.Id, F12ReservationProjection.ReadColumnSet());
         return F12ReservationProjection.Read(actual) == row ? actual : throw Rejected();
     }
 
