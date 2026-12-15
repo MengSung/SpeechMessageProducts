@@ -56,6 +56,12 @@ GS2-M5-001 的 D12 狀態缺陷已由 `be683beec` 修正。本次整合基準上
 
 安全入口篩選同時排除 `LiveGS2`。第一次錯用 Web 專案篩選 Core 專屬測名，TRX 為 0 測項，未計通過；更正至 Core 測試專案後完成上述案例。M5 正式 LiveGS2 案例雖已列入整合 SHA，仍缺 F12 manifest／父 Action 權威清理交接、g190–g199 測試教會及同輪資源首末基線，故未開寫入窗口。測試站無同 SHA 部署讀回，亦未執行本機全 Host 實機回合。90 維持「待判定」，尚未達第一輪標準。
 
+## 2026-12-16 00:10 Asia/Taipei (UTC+08:00)｜線 C facfc4dde 同 SHA 全部 M5 離線案例旁證
+
+線 C 同一整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828` 的 M2–M5 離線串行結果為 196／196，其中 M5 118／118，0 失敗、0 略過。摘要 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-m5-facfc4-20261215\summary.json`，SHA-256 `9C80596A3F9E675685F999F0EEAFA19DD4D7AF0B162AFBAAC0BBB0DC4539B869`；逐項 TRX 路徑與雜湊見線 C 報告 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-第一輪最新整合SHA模擬複驗-20261215.md`。這是線 C 的離線合成旁證，未連 D365、銀行、LINE 或測試站；不與線 A 定向 4／4 相加計數。
+
+線 A 的安全入口複驗期間，Release 建置輸出另出現既有 `ToolUtility/Channels/ChannelCredentialExecutor.cs` 的 CS8632 nullable 註記警告。該警告非 M5 測項失敗，仍如實保留，不稱建置零警告。首輪錯選專案所得 0 測項 TRX 亦不計通過。
+
 ## 2026-12-15 22:25 Asia/Taipei (UTC+08:00)｜整合最新 SHA 定向複驗
 
 線 A 工作樹已快轉至整合遠端 `0bddf85b8ab49532d492b232ddf44fd89af67752`，測試時本機 HEAD 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。依安全測試入口，只重跑整合後受影響的 M5 帳期時間軸與生命週期向量，未執行全方案測試。
