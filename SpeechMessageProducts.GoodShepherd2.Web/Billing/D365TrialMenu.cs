@@ -191,7 +191,7 @@ internal sealed partial class D365TrialLifecycleStore
             throw new D365TrialLifecycleContractException();
     }
 
-    /// <summary>只允許同教會已入帳轉正、有效配發及當期工作。換版與排程的欄標、期限、終態須成對一致。</summary>
+    /// <summary>只允許同教會已入帳試用或轉正、有效配發及當期工作。換版與排程的欄標、期限、終態須成對一致。</summary>
     private static MenuRows ReadMenuRows(IOrganizationService sdk, LifecycleScope scope, Guid tenant, CancellationToken ct)
     {
         if (tenant != scope.TenantId) throw new D365TrialLifecycleContractException();
@@ -202,7 +202,7 @@ internal sealed partial class D365TrialLifecycleStore
             account.GetAttributeValue<string>("new_product") != Product ||
             account.GetAttributeValue<OptionSetValue>("new_istenant")?.Value != 100000001 ||
             account.GetAttributeValue<OptionSetValue>("new_istesttenant")?.Value != 100000001 ||
-            account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value != 100000003 ||
+            account.GetAttributeValue<OptionSetValue>("new_lifecyclestatus")?.Value is not (100000002 or 100000003) ||
             account.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0 ||
             account.GetAttributeValue<EntityReference>("new_channelslot") is not { LogicalName: "new_channelslot" } link ||
             link.Id == Guid.Empty) throw new D365TrialLifecycleContractException();
