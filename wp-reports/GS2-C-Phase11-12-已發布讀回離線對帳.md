@@ -18,3 +18,9 @@ phase 11 SDK verify 於 2026-12-07 19:48:24 +08:00 回 0；phase 12 SDK verify �
 ## G5-1 定向離線測試
 
 2026-12-08 08:13 Asia/Taipei (UTC+08:00)｜先執行 solution test-filter 守門測試 3／3，確認七項排除條件缺漏、額外 OR 及 runsettings 覆寫均在測試啟動前拒絕；再執行 G5-1 `Gs2StressOffline` 專案定向測試 4／4，零失敗、零略過。四個案例涵蓋輸入拒絕、二十教會隔離、每小時宮格限制及資源回到基線。TRX：`TestResults/G5-1-resume-20261208/Administrator_LENOVO-LEGION_2026-12-08_08_13_39_net10.0.trx`，SHA-256 `EFA1D035464D9A3A20082B1AD7D41A9232FA5E0624172911F841441FB3B918FF`。Release 建置有既存 CS8632 警告，位於 ToolUtility/Channels/ChannelCredentialExecutor.cs:30；測試通過。此回合未連 D365、外部 Channel、付款平台或正式組織。
+
+## 2026-12-16 06:24 Asia/Taipei (UTC+08:00)｜goodshepherd20 最新只讀結構驗證
+
+部署工具以目前 HEAD 對 goodshepherd20 執行唯讀 `verify --phase 11`、`verify --phase 12-platform` 與 `verify --phase 12-lifecycle`，三者均回 `Schema metadata matches the definition and all alternate keys are Active.`，exit code 0。另完成 `export-metadata --org goodshepherd20`，產生最新快照 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\d365\snapshots\goodshepherd20\20261215-222308-9843686-177a029d17ff40e7834a58e1d140829b\metadata.json`，大小 16,290,276 bytes，SHA-256 `0D720D679FAF98CF9EEA114E6664F6F98B36A1F77D08AB072F0A38EB72F9C705`。本輪僅 SDK 唯讀，沒有 apply、Publish、SQL 或資料列寫入。
+
+這份結構讀回不能替代 F12 獨立時鐘 writer、高水位資料列、runtime evidence collector、受控註冊／回滾 CLI 或六項實機證據。F12 apply 維持關閉。
