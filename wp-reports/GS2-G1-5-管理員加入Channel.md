@@ -282,3 +282,10 @@ D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\S
 
 ## 2026-12-15 10:30 Asia/Taipei (UTC+08:00)｜G1-5 跨包實機補驗阻擋
 安全入口以 G1-5 篩選執行 3 案，結果失敗 3、通過 0。`AdminBindingStoreLiveTests` 在正式發碼前因 TimeoutException 阻擋；`AdminBinding_D365Readback` 缺完整協作測試回合；T01 QR 讀回缺有效維運素材。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g15-admin-live-20261215\tests_net10.0_20261215081146.trx`，SHA-256 `BE06A37B2C649B5F5DBE5FB1C9D968F745ADFB6F10949D3FB47C4B2043D293B2`。本次未建立業務列、未發 LINE；既有 G1-5 自有 `IAdminBindingStore` 四列 LiveGS2 成功回執仍有效，第一輪自有表狀態維持「實機待補（已接 D365）」。F12、手機及 QR 素材列第二輪，外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-15 12:16 Asia/Taipei (UTC+08:00)｜G1-5 LiveGS2 複驗狀態說明
+
+10:30 安全入口執行的三個案例全部失敗。正式 `AdminBindingStoreLiveTests` 在 D365 SDK 操作逾時，沒有完成本次新的 LiveGS2 閉環；另兩個案例因協作測試回合不完整及 T01 QR 維運素材缺漏而停止。完整 TRX 路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g15-admin-live-20261215\tests_net10.0_20261215081146.trx`，SHA-256 `BE06A37B2C649B5F5DBE5FB1C9D968F745ADFB6F10949D3FB47C4B2043D293B2`。本次未建立業務列、未發 LINE。
+
+較早的 G1-5 自有表回執仍有效，因 10:30 複驗在發碼前逾時，沒有改動舊成功資料。該回執只證明本包 `IAdminBindingStore` 自有表的建立、重播、讀回及精確清理，不證明 F12 父交易、手機簽收或 QR 流程。成功證據為 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g15-20261214210449\tests_net10.0_20261214210459.trx`、`C:\ProgramData\SpeechMessage\evidence\gs2\G1-5\binding-157e1112a6c14273850b9b374bc49c4a\readback.json` 與 `C:\ProgramData\SpeechMessage\evidence\gs2\G1-5\binding-157e1112a6c14273850b9b374bc49c4a\cleanup.json`。本次沒有發現程式錯誤；狀態仍為「實機待補（已接 D365）」。
