@@ -175,3 +175,8 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 依最新整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828` 核對線 A M5 報告、離線回執與線 C 當前交接。M5 最新程式修正候選 `486c55ec9ff646b5cf00bb4391286c9320be698f` 收窄清理至兩筆自有主鍵並採 RowVersion 條件刪除；離線定向 4／4 已通過，線 C 同 SHA M5 離線 118／118 已記錄。候選提交 `b763138d7092dcd0d81010426ed07716660db99b` 尚待整合，`gs2-merge.lock` 由線 C 持有，未觸碰共享整合工作樹或鎖。線 C 最新 lane 記錄仍顯示 F12 父 Action 未註冊／啟用，可信權威與受控 register／verify／rollback 入口未齊；M5 manifest、g190–g199 測試教會核准／清理交接及同輪 D365 資源首末基線亦未提供。故未開寫入窗口，未執行 D365 LiveGS2；不以離線結果替代實機。測試站沒有 `facfc4dde` 同 SHA 部署讀回，前置齊備後依核定改用本機全 Host。M2 報告標題、逐步結果、手機第二輪及「待判定」符合 05 §4，不需補跑。90 的 M5 維持「待判定」。
 狀態：本次執行告一段落（受阻：M5 F12 父 Action／測試教會清理交接、同輪資源基線與整合鎖）
 尚未達標：M5。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-16 00:38 Asia/Taipei (UTC+08:00)｜M5 LiveGS2 F12 前置拒絕驗證
+在 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a` 以 `Invoke-Gs2ProjectTest.ps1` 的 LiveGS2／goodshepherd20／WP=M5 安全入口執行唯一 M5 案例。唯一測項回 1 失敗、0 通過、0 略過，因 `GS2_M5_F12_MANIFEST` 未設而由 `ReadManifest()` 拋出 `InvalidOperationException`。堆疊在讀取 manifest 階段結束，未進入 `ApplicationD365LiveTests.OpenConnectionConfiguration`，因此未連線、未寫入 D365，也未呼叫銀行或 LINE。安全入口所建 D365 鎖已確認釋放。
+
+TRX 完整路徑 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\missing-f12-manifest-20261216\tests_net10.0_20261216003815.trx`，SHA-256 `E993A2BDB35CDDA7B653E5B8A72D6DAB5C685BB93984DD2E775CBF708BB10FBF`。這是缺少 F12 前置時的 fail-closed 預檢結果，不計為 M5 通過，也不代表 M5 資料端案例已完成。M5 仍待 F12 父 Action／manifest、g190–g199 測試教會精確清理交接及同輪資源首末基線；90 維持「待判定」。安全入口建置另出現既有 `ChannelCredentialExecutor.cs` CS8632 警告，未宣稱零警告建置。
