@@ -50,3 +50,7 @@ M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候
 ## 2026-12-16 03:19 Asia/Taipei (UTC+08:00)｜目前線 C HEAD F12Parent 離線複驗
 
 使用共用安全入口 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1`，有效篩選為 `FullyQualifiedName~F12Parent` 並排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2、Live。Release 結果 95 通過、0 失敗、14 略過；略過不計通過。完整 TRX：`D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-continuation-20261216\tests_net10.0_20261216031926.trx`，SHA-256 `BDF53B44DB226273DC4BA893031E0D49060F3B04BC66A016C3E618F489A8EE41`。這是離線測試，未連線或寫入 D365，且不取代缺少獨立時鐘錨點、可信 runtime evidence、受控 register／verify／rollback CLI 及六項實機證據的狀態。
+
+## 2026-12-16 03:32 Asia/Taipei (UTC+08:00)｜F12 時鐘錨點最新只讀複查
+
+使用目前線 C Deployment CLI 對 goodshepherd20 再執行 `inspect-f12-clock-authority`。結果仍為 `exists=false`、`rows=[]`。受限 SDK 回執 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\clock-authority-20261216-033148.json`，SHA-256 `E80414A6D6A630D13E020C59178E50E4B8D5DA3AE3629EDDA5A0BE9C67A34B5C`，觀察時間 2026-12-15T19:32:02.8006557Z。沒有資料列可核對獨立 writer、建立／修改身分、版本或高水位；輸出結論為 `ReadbackOnly_IndependentWriterNotVerified`。本次唯讀，未寫 D365。F12 父 Action 首次註冊與 apply 維持關閉。
