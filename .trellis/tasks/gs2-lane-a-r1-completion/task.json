@@ -8,5 +8,8 @@
   "currentPhase": "implementation",
   "nextAction": "依最新協作回執核對尚未完成的線 A 包，接續第一個具備 Published 前置且可完成的資料端。",
   "createdAt": "2026-12-08T05:04:12Z",
-  "branch": "gs2/lane-a"
+  "branch": "gs2/lane-a",
+  "children": [
+    "12-15-gs2-a-g4-4-livegs2"
+  ]
 }
