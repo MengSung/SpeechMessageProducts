@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "F12 失敗角色已精確回收並唯讀確認三主體直接角色／F12 有效權限為零。既有 F12 外掛已以核准 SPEECHMESSAGE_PLUGIN_KEYFILE 成功簽署，強式名稱驗證有效；Plugin、RuntimeEvidence、WindowsClock 離線測試 35/35 通過。下一步實作有伺服器權威來源的 IF12RuntimeAuthority 與受控註冊／回滾 CLI，保留目前 fail closed，取齊六項首次註冊實證後才可啟用。G4-4 平台 Account／DataBindingId 仍等設定 owner，G3-0 46/46 與 CR-A-016 readback 不重做。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "D365APP01 WinRM/WSDL 已唯讀確認恢復，七來源 fresh plan 為 0 操作、Published verify 0 項。GoodShepherd2Test PaymentProfileId 仍缺，受限設定寫入命令遭政策在啟動前拒絕，未寫入並已釋放鎖。F12 外掛與 Dataverse runtime authority 離線實作已存在，F12WindowsClockTests 10/10 通過；下一步核對並完成受控 register/apply/rollback CLI 可信證據來源與 fault-injection，缺件時保持 fail closed。首次註冊六項實機證據未完成。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
