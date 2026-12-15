@@ -21,3 +21,10 @@ c8c5745d1 規格說明及兩個離線狀態向量已有報告記錄；依 01A G1
 - 新增 `SpeechMessageProducts.GoodShepherd2.Web.Tests/Billing/M5BillingLiveTests.cs`。Release 建置 0 警告／0 錯誤；安全入口 `ListTests` 現在列出唯一 `Category=LiveGS2 AND WP=M5` 測項。
 - 案例只接受受控 `GS2_M5_F12_MANIFEST`，先核對 goodshepherd20、g190–g199、測試旗標與 Account，再建立／重播／讀回／精確清理自有帳期與付款嘗試。F12 manifest 未交付前未執行 D365 寫入。
 - M5 仍待 F12 父 Action、測試教會、權威清理交接及資源首末基線，90 維持「待判定」。
+
+2026-12-16 00:31 Asia/Taipei (UTC+08:00)
+
+- 重新讀取 lane-A、第二輪待補、協作通知及整合／線 C 紀錄。整合 SHA 仍為 `facfc4dde29e0f351f09a905fd48398182c8e828`，線 A 候選 HEAD `b763138d7092dcd0d81010426ed07716660db99b`。候選含 `486c55e` 的 M5 精確清理修正及其 4／4 離線複驗，尚待合併鎖釋放後整合。
+- 線 C 最新 lane 紀錄仍顯示 F12 父 Action 未註冊／啟用、可信權威及受控註冊／回滾入口未齊；M5 manifest、g190–g199 測試教會清理交接與同輪資源基線沒有交付。未開 D365 寫入窗口，未執行 LiveGS2。
+- 核對 M2 報告符合 05 §4，無需重跑；90 的 M5 維持「待判定」。
+- 下一步：整合鎖釋放後依 02 §5.2 合併候選，待線 C 提供 F12 manifest／測試教會清理交接及資源首末基線後，開窗口以本機全 Host 執行唯一 M5 LiveGS2 案例。

@@ -170,3 +170,8 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 已新增 `SpeechMessageProducts.GoodShepherd2.Web.Tests/Billing/M5BillingLiveTests.cs`，提交前在 Release 建置 0 警告／0 錯誤。案例標記 `Category=LiveGS2`、`WP=M5`，只使用正式 `D365BillingAuthority`，以受控 `GS2_M5_F12_MANIFEST` 指向 ProgramData M5 證據目錄，並在 D365 I/O 前核對 goodshepherd20、GoodShepherd2、g190–g199、測試旗標及 Account 主鍵。案例預定驗證本包帳期與付款嘗試的建立、同鍵重播、讀回、RowVersion 精確清理與 Remaining=0；不呼叫銀行、LINE 或手機。
 
 目前只完成列舉，尚未執行案例。最新安全入口清單已列出唯一測項，但線 C 尚未交付可核對的 F12 manifest／父 Action 權威清理入口，因此不得開寫入窗口。M5 仍維持「待判定」；F12 交接後只執行此案例及未完成的資源首末讀回。
+
+2026-12-16 00:31 Asia/Taipei (UTC+08:00)｜M5 第一輪模擬續核與 M2 報告檢查
+依最新整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828` 核對線 A M5 報告、離線回執與線 C 當前交接。M5 最新程式修正候選 `486c55ec9ff646b5cf00bb4391286c9320be698f` 收窄清理至兩筆自有主鍵並採 RowVersion 條件刪除；離線定向 4／4 已通過，線 C 同 SHA M5 離線 118／118 已記錄。候選提交 `b763138d7092dcd0d81010426ed07716660db99b` 尚待整合，`gs2-merge.lock` 由線 C 持有，未觸碰共享整合工作樹或鎖。線 C 最新 lane 記錄仍顯示 F12 父 Action 未註冊／啟用，可信權威與受控 register／verify／rollback 入口未齊；M5 manifest、g190–g199 測試教會核准／清理交接及同輪 D365 資源首末基線亦未提供。故未開寫入窗口，未執行 D365 LiveGS2；不以離線結果替代實機。測試站沒有 `facfc4dde` 同 SHA 部署讀回，前置齊備後依核定改用本機全 Host。M2 報告標題、逐步結果、手機第二輪及「待判定」符合 05 §4，不需補跑。90 的 M5 維持「待判定」。
+狀態：本次執行告一段落（受阻：M5 F12 父 Action／測試教會清理交接、同輪資源基線與整合鎖）
+尚未達標：M5。外部雙模型審查因供應商額度不足未完成。
