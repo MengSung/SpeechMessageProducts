@@ -39,3 +39,8 @@ M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候
 2026-12-16 02:19 Asia/Taipei (UTC+08:00)｜重新解析 Deployment.Tests 最終 TRX。全套共有 52 項 NotExecuted；其中 F12Parent 相關 14 項均為明確證據缺少而略過，沒有列為通過：13 項因未提供 `GS2_CX034_OPTIONS_EVIDENCE` 的精確 V2 能力證據，另 1 項因未提供 CX-034 歷史 D365 9.1 能力證據。執行環境這兩個變數均未設定。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\deployment-tests-f12-clock-final-20261216-0205\tests_net10.0_20261216015628.trx`，SHA-256 `E78B8BBE02E286EC63FC3739593809C2224B5DC440D154075EAEAB01E916B522`。
 
 此項解析只證實測試被證據閘門略過，不能證明父 Action 部署、交易回滾、權限或六項首次註冊實機證據通過。本次未連線或寫入 D365，沒有嘗試以新設變數或離線替身填補證據。
+## 以已封存 CX-034 證據重跑 F12 與部署專案全套測試
+
+2026-12-16 02:21 Asia/Taipei (UTC+08:00)｜找到並核對兩份歷史原件雜湊後，透過共同安全入口設定本次子程序環境，重跑 F12Parent 定向測試 109／109 通過、0 失敗、0 略過。證據原件為 `C:\ProgramData\SpeechMessage\evidence\gs2\M2\r1-cx034-options-20261206\capability.json`，SHA-256 `EBEEB2E48A843402B7D6BAB201B517D7A3063434EDDAE8FE01754F72D7B1BBBE`；及 `C:\ProgramData\SpeechMessage\evidence\gs2\M2\r1-cx034-20261206\cx034-registration-full.json`，SHA-256 `B5E6FE94EB645A8DFB4F4322BAC60E3BC115C5D3CBF03748094A9F2E93DD3301`。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-evidence-replay-20261216\tests_net10.0_20261216021949.trx`。
+
+其後使用同一歷史證據再跑完整 Deployment.Tests Release：4,498 通過、38 略過、0 失敗，TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\deployment-full-with-f12-evidence-20261216\tests_net10.0_20261216022127.trx`，SHA-256 `DAA8274B325E136B98626DA79F011CDB71F8A42FA1FE770E254CC2FF7EFEB218`。與 01:56 全套結果相比，歷史 F12 證據回放的 14 個測試由略過改為執行且通過；剩餘 38 項仍因 G3/G4 封存來源未提供而略過，沒有計為通過。此為歷史能力原件解析與離線合成測試，不證明本輪 F12 父 Action 已註冊、啟用或完成六項實機驗收；本次沒有 D365 連線或寫入。外部雙模型審查仍未完成。
