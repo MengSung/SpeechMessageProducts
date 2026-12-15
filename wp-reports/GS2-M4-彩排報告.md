@@ -62,3 +62,9 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 ## 2026-12-12 共同啟動器離線案例複跑
 
 2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 M4 步驟 10 Host 接線查核更正
+
+2026-12-15 20:43 Asia/Taipei (UTC+08:00)｜依整合 SHA 652c92a6197d18744427fb124a5988781e829604 核對 Host。LeaveApprovalHandler 已由 GoodShepherd2LaneComposition 註冊；GoodShepherd2ApprovalHosting 註冊 IApprovalTypedEventDispatcher，ApprovalPostbackHandler 接入該 typed dispatcher。此前本報告稱 LeaveApprovalHandler 尚未接入 F9 typed dispatcher 的說明已過時，以上述實際組合為準。
+
+目前 LeaveHosting.Add 註冊差勤服務與附件生命週期，沒有同一原請假案 24／48／72 小時簽核逾時的 F4 排程註冊或可讀回時間軸。故步驟 10 尚未完成，不能以 handler DI 解析代替排程及事件證據。G3-4 屬線 A，缺陷已列於協作目錄 彩排缺陷-M3／M4.md 並通知線 A。待修復後只重跑步驟 10。M3／M4 第一輪模擬整體仍執行中，尚未量測本輪 D365 資源首末基線，沒有 D365 寫入或 LiveGS2 回執。

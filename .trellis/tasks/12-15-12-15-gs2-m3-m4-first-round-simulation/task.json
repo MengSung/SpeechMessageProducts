@@ -1,0 +1,31 @@
+{
+  "id": "12-15-gs2-m3-m4-first-round-simulation",
+  "name": "12-15-gs2-m3-m4-first-round-simulation",
+  "title": "M3、M4 第一輪正式模擬",
+  "description": "依使用者 2026-12-15 核定分工，以最新整合 SHA 執行 M3、M4 第一輪模擬、可自辦的測試環境步驟、首末資源核對、缺陷分流及整合回報。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "codex",
+  "assignee": "codex",
+  "createdAt": "2026-12-15",
+  "completedAt": null,
+  "branch": "codex/gs2-m3-m4-simulation-20261215",
+  "base_branch": "1.0.2.0.ImpletementGoodShepherd2.0.worktree",
+  "worktree_path": "D:\\Codex工作副本\\gs2-m3-m4\\SpeechMessageProducts",
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-15-12-15-gs2-m3-simulation",
+    "12-15-12-15-gs2-m4-simulation"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "M3/M4 g280–g289／g290–g299；14 份離線 TRX 存在且 SHA 相符；M4 已確認 F9 handler 接線存在，缺同案 F4 逾時排程回執；F12 窗口尚未開，未寫 D365。 外部雙模型審查因供應商額度不足未完成。",
+  "meta": {},
+  "currentPhase": "implementation",
+  "nextAction": "補齊本輪F12受控建戶路徑與寫入窗口前的離線準備；完成後逐碼核對清冊、建立測試教會、量測首末基線並執行M3/M4可自辦實機步驟。"
+}
