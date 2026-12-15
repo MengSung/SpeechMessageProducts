@@ -44,6 +44,18 @@ GS2-M5-001 的 D12 狀態缺陷已由 `be683beec` 修正。本次整合基準上
 外部雙模型審查因供應商額度不足未完成，依使用者指示不重試。銀行書面幣別證明、手機及跨包權威仍依第二輪清冊辦理。未知銀行原單未查詢、未重建、未入帳、未配發。
 
 ---
+## 2026-12-16 00:08 Asia/Taipei (UTC+08:00)｜facfc4dde 整合基準離線複驗
+
+線 A 工作樹快轉至整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828`，其已包含唯一 `WP=M5`／`Category=LiveGS2` 正式資料端案例。依共用安全入口只重跑 M5 受影響的離線案例，Core `Billing_FullTimelineWithFakeClock` net10.0／net48 各 1／1，Web `TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates` 2／2，合計 4／4 通過、0 失敗、0 略過。未執行 LiveGS2、未連 D365、銀行或 LINE。
+
+| 測項 | 結果 | TRX 完整路徑 | SHA-256 |
+|---|---|---|---|
+| Core 帳期時間軸 net10.0 | 1／1 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\facfc4dde-offline-20261216\tests_net10.0_20261216000722.trx` | `6D73F7AAB2A785E667927711800DA033E8FDAD55951C6ABD076C6ECB0F274BB3` |
+| Core 帳期時間軸 net48 | 1／1 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\facfc4dde-offline-20261216\tests_net48_20261216000724.trx` | `5779A49CA57B423C29AC1320D027129E30505EBEDD79B31BEA1F464753C1049E` |
+| Web 生命週期兩狀態 net10.0 | 2／2 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\facfc4dde-offline-20261216\tests_net10.0_20261216000739.trx` | `C451399EBC4A12D8FB529573990081A5C108897A00CAB202FBBF9714B8B818B9` |
+
+安全入口篩選同時排除 `LiveGS2`。第一次錯用 Web 專案篩選 Core 專屬測名，TRX 為 0 測項，未計通過；更正至 Core 測試專案後完成上述案例。M5 正式 LiveGS2 案例雖已列入整合 SHA，仍缺 F12 manifest／父 Action 權威清理交接、g190–g199 測試教會及同輪資源首末基線，故未開寫入窗口。測試站無同 SHA 部署讀回，亦未執行本機全 Host 實機回合。90 維持「待判定」，尚未達第一輪標準。
+
 ## 2026-12-15 22:25 Asia/Taipei (UTC+08:00)｜整合最新 SHA 定向複驗
 
 線 A 工作樹已快轉至整合遠端 `0bddf85b8ab49532d492b232ddf44fd89af67752`，測試時本機 HEAD 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。依安全測試入口，只重跑整合後受影響的 M5 帳期時間軸與生命週期向量，未執行全方案測試。
