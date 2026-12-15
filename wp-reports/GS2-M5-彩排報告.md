@@ -133,3 +133,11 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 
 ## 線 C 同 SHA 旁證（2026-12-15 21:39 Asia/Taipei (UTC+08:00)）
 線 C 以同一整合 SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2` 使用共用安全入口完成更完整的 M2–M5 離線篩選，總計 196／196 通過、0 失敗、0 略過；其中 M5 118／118。完整報告與原始 TRX 位於 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-M2-M5同SHA離線彩排複驗-20261215.md`，摘要 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m2-m5-same-sha-20261215-2127\summary.json`，SHA-256 `4D58475B2D2A5BB2F894C5E128DB5044A7496CC60186396BDC1E12BC3FE1A5EC`。此旁證仍屬離線合成測試，不證明 F12 測試教會、D365／測試站部署、同輪資源基線、手機或跨包權威實機，90 維持「待判定」。
+
+## 2026-12-15 22:48 Asia/Taipei (UTC+08:00)｜最新整合 SHA 的 M5 LiveGS2 篩選盤點
+
+線 A 工作樹與整合基準均為 `f264bf01dcd029e076701429cdb55a35420ef3a9`。測試站沒有同 SHA 部署讀回。依使用者指示，以共用安全入口在 Web、Core、Deployment 三個相關測試專案只執行 `ListTests`，篩選 `Category=LiveGS2 AND WP=M5`；Web net10.0、Core net10.0/net48、Deployment net10.0 都回報沒有符合案例。總計 3 個專案列舉命令完成、4 個目標框架回報無符合案例、實際測試案例 0；列舉命令 exit 0 只表示清單檢視完成，不是測試通過。原始輸出 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\live-discovery-capture-20261215\console.out.txt`，SHA-256 `7E08BB38B08021CA389D007ECF715B18F4D2A8F731E14FC0AD2028AB32EF89C1`；標準錯誤 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\live-discovery-capture-20261215\console.err.txt`，SHA-256 `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855`；結構化回執 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\live-discovery-capture-20261215\receipt.json`，SHA-256 `C707D13BFBC5C2DDD9317E627775CBB7D596520785514B3D7865FE8CB38C4C7D`。
+
+這次沒有啟動全 Host、未連線或寫入 D365，未呼叫銀行或 LINE。由於 M5 沒有可執行的 LiveGS2 案例，且線 C 尚未交付 F12 父 Action／g190–g199 測試教會及權威清理交接，無法以本機全 Host 代替缺失的測項或 F12 前置。也沒有同輪 D365 資源首末讀回。M5 保持「待判定」，未將列舉結果視為通過；手機步驟仍列第二輪。需待線 C 交接並建立具名 M5 LiveGS2 案例後，再開寫入通知窗口，僅執行缺少步驟與精確清理。
+
+另核對 wp-reports/GS2-M2-彩排報告.md：標題含「第一輪模擬」，逐步結果有列，且報告與 90 均維持「待判定」，手機步驟標為第二輪，符合 05 §4；沒有缺口，不補跑已通過案例。

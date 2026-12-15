@@ -6,7 +6,7 @@
   "risk": "medium",
   "domain": "product",
   "currentPhase": "implementation",
-  "nextAction": "待 F12 建立測試教會與權威交接後補本機全 Host LiveGS2、資源首末讀回及精確清理",
+  "nextAction": "補齊具名 M5 LiveGS2 測試案例並取得線 C 的 F12 測試教會／權威交接後，開通知窗口完成缺失的全 Host、資源首末讀回與精確清理",
   "createdAt": "2026-12-15T22:25:00+08:00",
   "branch": "codex/gs2-a-annual-1214"
 }
