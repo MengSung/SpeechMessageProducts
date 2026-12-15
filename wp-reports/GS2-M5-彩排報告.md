@@ -44,6 +44,34 @@ GS2-M5-001 的 D12 狀態缺陷已由 `be683beec` 修正。本次整合基準上
 外部雙模型審查因供應商額度不足未完成，依使用者指示不重試。銀行書面幣別證明、手機及跨包權威仍依第二輪清冊辦理。未知銀行原單未查詢、未重建、未入帳、未配發。
 
 ---
+## 2026-12-16 00:08 Asia/Taipei (UTC+08:00)｜facfc4dde 整合基準離線複驗
+
+線 A 工作樹快轉至整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828`，其已包含唯一 `WP=M5`／`Category=LiveGS2` 正式資料端案例。依共用安全入口只重跑 M5 受影響的離線案例，Core `Billing_FullTimelineWithFakeClock` net10.0／net48 各 1／1，Web `TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates` 2／2，合計 4／4 通過、0 失敗、0 略過。未執行 LiveGS2、未連 D365、銀行或 LINE。
+
+| 測項 | 結果 | TRX 完整路徑 | SHA-256 |
+|---|---|---|---|
+| Core 帳期時間軸 net10.0 | 1／1 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\facfc4dde-offline-20261216\tests_net10.0_20261216000722.trx` | `6D73F7AAB2A785E667927711800DA033E8FDAD55951C6ABD076C6ECB0F274BB3` |
+| Core 帳期時間軸 net48 | 1／1 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\facfc4dde-offline-20261216\tests_net48_20261216000724.trx` | `5779A49CA57B423C29AC1320D027129E30505EBEDD79B31BEA1F464753C1049E` |
+| Web 生命週期兩狀態 net10.0 | 2／2 | `C:\ProgramData\SpeechMessage\evidence\gs2\M5\facfc4dde-offline-20261216\tests_net10.0_20261216000739.trx` | `C451399EBC4A12D8FB529573990081A5C108897A00CAB202FBBF9714B8B818B9` |
+
+安全入口篩選同時排除 `LiveGS2`。第一次錯用 Web 專案篩選 Core 專屬測名，TRX 為 0 測項，未計通過；更正至 Core 測試專案後完成上述案例。M5 正式 LiveGS2 案例雖已列入整合 SHA，仍缺 F12 manifest／父 Action 權威清理交接、g190–g199 測試教會及同輪資源首末基線，故未開寫入窗口。測試站無同 SHA 部署讀回，亦未執行本機全 Host 實機回合。90 維持「待判定」，尚未達第一輪標準。
+
+## 2026-12-16 00:23 Asia/Taipei (UTC+08:00)｜M5 實機案例精確清理安全修正
+
+程式檢視發現第一版 LiveGS2 清理按教會／月份範圍讀列並刪除，可能在外部競爭時碰到非本輪資料。線 A 已將帳期與付款嘗試讀回收窄至各自正式主鍵，逐欄核對教會、月份、方案、原單與嘗試狀態，並將兩列帶最新 `versionnumber` 的條件刪除置於單一 `ExecuteTransactionRequest`。若主鍵列欄位不符或版本改變，案例拒絕清理，不擴大刪除範圍。此修改只在推送後的線 A 候選分支，尚未整合；不得據此宣稱 M5 實機閉環完成。
+
+修改後透過共同安全入口重跑 M5 受影響離線案例，Core `Billing_FullTimelineWithFakeClock` net10.0／net48 各 1／1，Web 生命週期兩狀態 2／2，總計 4／4、0 失敗、0 略過。TRX：`C:\ProgramData\SpeechMessage\evidence\gs2\M5\exact-cleanup-offline-20261216\tests_net10.0_20261216002226.trx` SHA-256 `8560B33792B85BFC1B6ECD13E3B5184A790159DBA7723B43FE472219F0728237`；`C:\ProgramData\SpeechMessage\evidence\gs2\M5\exact-cleanup-offline-20261216\tests_net48_20261216002228.trx` SHA-256 `6819B06982020DECC560B2ACF5FBF50826112679DD3D5EBBB332C55FEF416A5C`；`C:\ProgramData\SpeechMessage\evidence\gs2\M5\exact-cleanup-offline-20261216\tests_net10.0_20261216002235.trx` SHA-256 `BDEE9DC439E34F7CABAA3FCA55C3233F8723021B6EE1010BFAC19D292A5CEEED`。LiveGS2 安全入口列舉仍唯一顯示 M5 測項；未執行寫入。Release 建置另有既有 `ToolUtility/Channels/ChannelCredentialExecutor.cs` CS8632 警告，不計為零警告建置。
+
+## 2026-12-16 00:10 Asia/Taipei (UTC+08:00)｜線 C facfc4dde 同 SHA 全部 M5 離線案例旁證
+
+線 C 同一整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828` 的 M2–M5 離線串行結果為 196／196，其中 M5 118／118，0 失敗、0 略過。摘要 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-m5-facfc4-20261215\summary.json`，SHA-256 `9C80596A3F9E675685F999F0EEAFA19DD4D7AF0B162AFBAAC0BBB0DC4539B869`；逐項 TRX 路徑與雜湊見線 C 報告 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-第一輪最新整合SHA模擬複驗-20261215.md`。這是線 C 的離線合成旁證，未連 D365、銀行、LINE 或測試站；不與線 A 定向 4／4 相加計數。
+
+線 A 的安全入口複驗期間，Release 建置輸出另出現既有 `ToolUtility/Channels/ChannelCredentialExecutor.cs` 的 CS8632 nullable 註記警告。該警告非 M5 測項失敗，仍如實保留，不稱建置零警告。首輪錯選專案所得 0 測項 TRX 亦不計通過。
+
+## 2026-12-16 02:05 Asia/Taipei (UTC+08:00)｜精確清理修正後生命週期案例
+
+正式線 A 分支將 M5 實機案例的精確清理修正帶回後，透過共用安全入口只執行受影響的 Web 生命週期狀態案例，2／2 通過、0 失敗、0 略過。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\artifacts\test-results\m5-exact-cleanup-formal-20261216\tests_net10.0_20261216020537.trx`，SHA-256 `2904549F6AD60DB28DB051AEBB0C7AD741E7D6AE765F42125AE4D26B4549DF2A`。本次未執行 LiveGS2、未連線或寫入 D365；未呼叫銀行或 LINE。建置輸出仍有既存 `ChannelCredentialExecutor.cs` CS8632 警告，不宣稱零警告。F12 manifest／父 Action 權威清理交接、g190–g199 測試教會及同輪資源首末基線仍缺，故尚未開寫入窗口，90 維持「待判定」。
+
 ## 2026-12-15 22:25 Asia/Taipei (UTC+08:00)｜整合最新 SHA 定向複驗
 
 線 A 工作樹已快轉至整合遠端 `0bddf85b8ab49532d492b232ddf44fd89af67752`，測試時本機 HEAD 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。依安全測試入口，只重跑整合後受影響的 M5 帳期時間軸與生命週期向量，未執行全方案測試。
