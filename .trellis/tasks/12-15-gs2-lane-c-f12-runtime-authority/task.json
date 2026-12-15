@@ -22,7 +22,7 @@
   "parent": null,
   "relatedFiles": [],
   "currentPhase": "implementation",
-  "nextAction": "G4-2 已改由線 A 處理；F12 exec／op 單一 F12 Read、deny 零權限已是目標狀態，不重複指派。整合 ff-only rebase 因報告提交重疊停止，patch 已保全，待依 02 §5.2 逐檔處理後再持鎖快轉；離線續做受控 register/apply/verify/rollback CLI。",
+  "nextAction": "§3.1 連線逾時／重試已由 OrganizationsTests 57/57 回歸；下一步用最新 goodshepherd20 Published export 對 §1.2 變更單逐張離線 plan 預檢，保留來源 CR 編號與缺口，再處理 F12 受控 CLI。",
   "notes": "F12 最小角色與 CallerId 實機 allow/deny 已完成；F12 signed DLL 離線驗證有效，父 Action 尚未註冊／啟用，受控 CLI、六項實機證據與回滾讀回未完成。G4-2：WinRM 14:40 後已可建立並確認 D365APP01 開機時間 14:23:39；IIS 與 AppPool Started，但 CRM Async／Monitoring／Sandbox 停止、WSDL 仍逾時。GoodShepherd2Test 設定缺 PaymentProfileId；設定寫入指令被執行政策拒絕，設定未變、未產生 GUID、未呼叫銀行。外部雙模型審查因供應商額度不足未完成。 最新：整合工作樹原為乾淨 12524a633，本線 d3208fe3a 為快轉後代；合併／推送命令遭執行政策拒絕，命令未開始、鎖未建立、遠端未變。舊線 C 152 筆仍為 111 等效、41 唯一，預演 18 衝突。 F12 離線複驗 2026-12-15：Platform Plugins F12DataverseRuntimeAuthority 7/7；Deployment F12Parent 95 通過、14 略過、0 失敗。TRX 與 SHA 見主回執。新增 CLI 證據來源盤點 .trellis/tasks/12-15-gs2-lane-c-f12-runtime-authority/research/f12-parent-registration-cli-source-map.md，SHA-256 5CD2B44515B2AB51BE08B83B04EC404CF61B86B5308F3CEEDA6E79151B682126. 2026-12-15 19:08：G4-2 PaymentProfileId 改由線 A 測試程序處理，線 C 不再寫測試站設定。共享整合樹 857ecdfa2 乾淨，線 C 6b8381c15 非祖先，ff-only rebase 因報告檔重疊停止，差異 patch SHA C86A1092F4A72D85299F1C79C5144771CEFBB407CDB3B354E53A4C0C97DDD71C。",
   "meta": {}
 }
