@@ -146,3 +146,6 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 已新增 `SpeechMessageProducts.GoodShepherd2.Web.Tests/Billing/M5BillingLiveTests.cs`，提交前在 Release 建置 0 警告／0 錯誤。案例標記 `Category=LiveGS2`、`WP=M5`，只使用正式 `D365BillingAuthority`，以受控 `GS2_M5_F12_MANIFEST` 指向 ProgramData M5 證據目錄，並在 D365 I/O 前核對 goodshepherd20、GoodShepherd2、g190–g199、測試旗標及 Account 主鍵。案例預定驗證本包帳期與付款嘗試的建立、同鍵重播、讀回、RowVersion 精確清理與 Remaining=0；不呼叫銀行、LINE 或手機。
 
 目前只完成列舉，尚未執行案例。最新安全入口清單已列出唯一測項，但線 C 尚未交付可核對的 F12 manifest／父 Action 權威清理入口，因此不得開寫入窗口。M5 仍維持「待判定」；F12 交接後只執行此案例及未完成的資源首末讀回。
+## 2026-12-16 00:24 Asia/Taipei (UTC+08:00)｜M5 新入口整合後校正
+
+線 A 的 M5 自有資料端案例已隨提交 `facfc4dde29e0f351f09a905fd48398182c8e828` 整合。這個 SHA 的 Release Web.Tests 建置為 0 警告／0 錯誤，安全入口 `ListTests` 列出 `SpeechMessageProducts.GoodShepherd2.Web.Tests.Billing.M5BillingLiveTests.M5_BillingCycleAndAttempt_CreateReplayReadbackAndExactCleanup`。前次 f264bf0 的「無 WP=M5 案例」盤點已由此入口取代，不重複列計測試結果；本次仍未執行 LiveGS2，因 F12 manifest／父 Action 權威清理交接及同輪資源基線未備。M5 與 90 仍為「待判定」。
