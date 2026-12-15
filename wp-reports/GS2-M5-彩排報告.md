@@ -1,12 +1,12 @@
 # GS2 M5 彩排報告｜第一輪模擬
 
-2026-12-15 20:45 Asia/Taipei (UTC+08:00)｜本次依 05 §4、03 §6–8 與 GS2-M5-彩排腳本.md 登錄第一輪模擬結果。報告和 90 的判定均維持「待判定」，本紀錄不代表使用者判定 M5 通過。
+2026-12-15 20:45 Asia/Taipei (UTC+08:00)｜本次依 05 §4、03 §6–8 與 GS2-M5-彩排腳本.md 登錄第一輪模擬結果，基準為整合 SHA `facfc4dde29e0f351f09a905fd48398182c8e828`。報告和 90 的判定均維持「待判定」，本紀錄不代表使用者判定 M5 通過。
 
 ## 執行基準與範圍
 
 | 項目 | 結果 |
 |---|---|
-| 整合程式基準 | `652c92a6197d18744427fb124a5988781e829604`，已核對為本機 `HEAD` 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。 |
+| 整合程式基準 | `facfc4dde29e0f351f09a905fd48398182c8e828`，已核對為本機 `HEAD` 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。 |
 | 本機測試差異 | 相對整合基準只新增 `TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates` 的兩個離線狀態向量，並為測試程式直接使用的 `SpeechMessage.Invoicing` 型別補專案參考。D365 產品程式沒有本次未提交差異。 |
 | 測試站部署 | 測試站沒有本次同 SHA 部署回執，因此沒有宣稱已部署該 SHA。 |
 | 本機全 Host 與 goodshepherd20 | 本次沒有啟動全 Host 或 LiveGS2。線 C 20:36 公告 M5 指派 g190–g199；須在使用前逐碼核對未占用。本輪尚無 F12 建戶／權威交接證據可供核對，不能把預備碼當成已建立測試教會。未開 D365 寫入窗口，沒有建立測試資料或進行其他 D365 寫入。 |
