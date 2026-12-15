@@ -1,0 +1,24 @@
+# 線 C 全方案 Release 守門回執
+
+2026-12-16 07:14 Asia/Taipei (UTC+08:00)
+
+## 執行版本與範圍
+
+- 測試 HEAD：`d3c05e1740a7a4726a13069d839c7d79e6977b2c`。
+- 以 `dotnet sln .\SpeechMessageProducts.sln list` 列出方案專案，辨識並串行執行 27 個 `IsTestProject=true` 專案。
+- 每個專案都透過 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` Release 執行。入口輸出的有效篩選固定排除 `P7Live`、`P8Live`、`PaymentsLive`、`SqlIntegration`、`Live3P`、`LiveEI`、`LiveGS2`、`Live`。沒有啟動實機測試，沒有連 D365、LINE、銀行或發票平台。
+- Release solution build 成功，0 警告、0 錯誤。完整記錄 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\full-solution-current-20261216-064921\release-build.log`，SHA-256 `1A21E55483BA4B09BC5EAC2FA4D72D64A4C01674033DD438857C43B5EF9E168C`。
+
+## 測試結果
+
+- 最終納入 32 份 TRX，共 17,776 個測項：17,724 通過、0 失敗、52 略過。略過項不計為通過，因此本回合不是零略過全綠結果。
+- 第一次執行兩個發票測試專案時，本機 shell 未設定 `EINVOICE_TEST_DB`，MofGateway 與 Invoicing 專案因此分別有 6、54 項設定錯誤。初次 TRX 完整保留於結果資料夾，不納入最終彙總。依專案既有白名單只在本次重跑程序指定本機 `EInvoice_Audit_Test`，兩專案重跑分別 99／99、118／118 通過。沒有更改系統或持久環境設定。
+- 最終彙總索引 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\full-solution-current-20261216-064921\final-summary.json`，SHA-256 `24909D82F12093625BB8C56D99DE577423DB5ABC068AD42DACD3211998B7DF80`。索引列出每份 TRX 絕對路徑、SHA-256、測項數與結果，並另列初次發票設定錯誤回合。
+
+## 略過項目對帳
+
+52 項均為缺少精確封存輸入的條件式重播，不是通過：G3 封存／原始匯出／候選計畫與 wire evidence 32 項；F12 CX-034 V2 證據 13 項及歷史 9.1 能力證據 1 項；G4 wire／既有匯出證據 5 項；Venue audit 原始封存 1 項。原始略過原因可由 Deployment TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\full-solution-current-20261216-064921\SpeechMessage.Dynamics.Deployment.Tests\tests_net10.0_20261216065257.trx` 逐項讀回。未以空檔或合成假證據填補缺件。
+
+## 結論與限制
+
+此回執證明目前線 C HEAD 的 Release build 成功，且已執行的離線測項無失敗；52 個封存重播案例仍未執行，不宣稱完整守門通過。外部雙模型審查因供應商額度不足未完成。整合鎖 `C:\ProgramData\SpeechMessage\locks\gs2-merge.lock` 移除命令仍遭執行政策在啟動前拒絕，未合併、未推送；F12 父 Action 首註冊與六項實機證據仍未完成，apply 維持關閉。第一輪未結案。
