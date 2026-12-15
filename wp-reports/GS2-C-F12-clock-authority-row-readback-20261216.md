@@ -74,3 +74,8 @@ Platform.Plugins.Tests 的 F12 結果 301／301 通過、0 略過、0 失敗。T
 使用共同安全入口 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1`，以已核對的兩份 CX-034 歷史原件設定 `GS2_CX034_OPTIONS_EVIDENCE` 與 `GS2_CX034_REGISTRATION_EVIDENCE`，有效篩選排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2、Live。Deployment.Tests Release 結果為 109／109 通過、0 失敗、0 略過。
 
 TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-0619\tests_net10.0_20261216060522.trx`，SHA-256 `7B2AD6440029A2EE8678E255673CB8FDEF7F741EBD7759269267FE71B8E916F6`。這是已核對歷史證據的離線能力重播，不代表目前 goodshepherd20 已註冊或啟用 F12 父 Action，也不補足獨立時鐘 writer／高水位資料列、runtime evidence collector 或六項實機證據；F12 apply 維持關閉。
+## 2026-12-16 06:22 Asia/Taipei (UTC+08:00)｜D365APP01 唯讀權威來源盤點
+
+以 WinRM 唯讀查核 D365APP01（192.168.50.20）目前執行中的服務、排程及受控資料目錄。主機回報 `COMPUTERNAME=D365APP01`、UTC `2026-12-15T22:12:25.2548526Z`；Windows Time `W32Time` 為 Running／Auto。符合 F12／Clock／Authority／HighWater／SpeechMessage 名稱的服務與排程均為空，未找到可核驗的獨立 F12 clock writer 或高水位工作。完整回執 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-F12-D365APP01-runtime-authority-inventory-20261216.txt`，SHA-256 `E45E4F4D088442C3BDC5473429248D4A9A1146CC2FD0B726F51E3D4AB8129EA7`。本次只讀 WinRM，未登入 SQL、未修改服務或資料。
+
+此盤點不把 Windows Time 或 Hyper-V time sync 當成獨立 F12 業務權威。F12 首註冊／apply 維持關閉，仍需核准的獨立 writer／高水位來源及 goodshepherd20 資料列。

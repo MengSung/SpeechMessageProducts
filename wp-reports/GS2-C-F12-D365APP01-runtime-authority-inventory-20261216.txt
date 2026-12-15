@@ -1,0 +1,11 @@
+{
+  "Computer": "D365APP01",
+  "Utc": "2026-12-15T22:12:25.2548526Z",
+  "W32Time": "Running",
+  "W32TimeStart": "Auto",
+  "ClockServices": [],
+  "ClockTasks": [],
+  "PSComputerName": "192.168.50.20",
+  "RunspaceId": "d7becb16-b1ea-44bc-9205-233c1558384b",
+  "PSShowComputerName": true
+}
