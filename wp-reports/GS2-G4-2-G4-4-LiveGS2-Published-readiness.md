@@ -16,3 +16,12 @@
 使用共用安全測試入口以 Release、無 D365 連線模式重跑 `DashboardEndpointTests`，15／15 通過，0 失敗、0 略過。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g44-dashboard-followup-20261215\tests_net10.0_20261215022412.trx`。這不取代核定平台 Account／DataBindingId 與 Published 自有表 LiveGS2 讀回，G4-4 維持「實機待補（資料端未接）」。
 
 外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 16:14 Asia/Taipei (UTC+08:00)｜G4-4 正式平台快照 LiveGS2 閉環
+
+重開機後經 WinRM 唯讀確認 D365APP01 身分及 SQL／CRM 服務狀態。安全入口下 G4-4-D365 兩案 Release 2／2 通過，其中 Published readiness 唯讀案 1／1，正式寫入案使用線 C 核定的平台 Account／DataBindingId，執行正式 D365DashboardDataAuthority 建立一筆
+new_gs2operationssnapshot，按原平台 scope 完整讀回，最後以本案例 RowVersion 精確刪除並核對殘留 0。沒有呼叫 F4、F5、LINE 或銀行。
+
+平台設定只由 WinRM 從 D365APP01 已交接的 GoodShepherd2Test release 設定檔讀取至本程序記憶體，先核對主機與既有設定檔雜湊，再暫時注入 LiveGS2 子程序；沒有輸出、記錄或寫入 GUID 值。測試結束已清除兩個程序環境變數並釋放共用鎖。受限回執僅記錄狀態：C:\ProgramData\SpeechMessage\evidence\gs2\G4-4\20261215T081351Z-a88f870498594436adcbb4491af28749\receipt.json，SHA-256 BB7730F0FCBB794BCDE0FFD120FDBD0E60164942EE84071FDB1888C4B01FBB43。完整 TRX：D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g44-live-20261215-post-reboot-configured\tests_net10.0_20261215161356.trx，SHA-256 F5B0C0014B0FCD9920942643569945823152D31105E4256AFE667F177D0B24E7。
+
+依 2026-12-13 15:57「已接 D365」定義，G4-4 改為「實機待補（已接 D365）」。跨包 F8 授權及共同世代／截止時間仍列 R2-A-036，正式 DI 缺權威時維持 fail closed。外部雙模型審查因供應商額度不足未完成。

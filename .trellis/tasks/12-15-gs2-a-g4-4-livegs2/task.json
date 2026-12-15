@@ -21,6 +21,6 @@
   "children": [],
   "parent": "gs2-lane-a-r1-completion",
   "relatedFiles": [],
-  "notes": "2026-12-15 12:07 LiveGS2 的兩個 G4-4 案例在 RetrieveMultiple 逾時，沒有 Create/Update。原始 receipt 的 cleanup=true/remainingRows=0 不可信，因測試預設值過度宣稱；已修正為 nullable 並新增離線回歸，Release 1/1 通過，TRX D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g44-receipt-fix-final-20261215/tests_net10.0_20261215122627.trx。G4-4 未達 LiveGS2 閉環，保持資料端未接。下一步為取得線 C 受限 Host 設定的測試程序注入方式後重試失敗案例，且等待 GS2_G1_3_PAYMENT_PROFILE_ID 以完成 G4-2。外部雙模型審查因供應商額度不足未完成。",
+  "notes": "G4-4 於 2026-12-15 16:13 Asia/Taipei (UTC+08:00) 完成正式 LiveGS2 2/2：核定平台 scope 快照建立、完整讀回、RowVersion 精確清理、殘留 0。TRX D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g44-live-20261215-post-reboot-configured/tests_net10.0_20261215161356.trx；receipt C:/ProgramData/SpeechMessage/evidence/gs2/G4-4/20261215T081351Z-a88f870498594436adcbb4491af28749/receipt.json。設定經核驗 hash 後只暫時注入測試子程序，完成已清除。G4-4 可列實機待補（已接 D365），F8 仍屬 R2。外部雙模型審查因供應商額度不足未完成。",
   "meta": {}
 }

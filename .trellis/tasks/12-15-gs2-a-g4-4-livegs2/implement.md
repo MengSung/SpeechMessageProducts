@@ -15,3 +15,7 @@ G4-4 LiveGS2 於 12:07 在正式 `D365DashboardDataAuthority.ReadLatestAsync` �
 Release 離線回歸 1／1 通過，TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\TestResults\gs2\g44-receipt-fix-final-20261215\tests_net10.0_20261215122627.trx`。最新 D365APP01 受限設定的 WinRM 讀取逾時，中止後未進行第二次 LiveGS2，因此 G4-4 仍為「實機待補（資料端未接）」，不得更新進度狀態。另有 G1-5／G3-2 複驗原因與舊回執效力已記於各包報告及 lane-A.md。
 
 下一步僅重跑 G4-4 失敗案例（取得可安全注入測試程序的設定後）及 G4-2 `TrialMenuJobLiveTests`（取得 `GS2_G1_3_PAYMENT_PROFILE_ID` 後）。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 16:14 Asia/Taipei (UTC+08:00)｜完成結果
+
+已依線 C 交接設定來源完成安全程序注入。G4-4-D365 Release LiveGS2 2／2，正式 adapter 建立、完整讀回、RowVersion 精確清理及零殘留全數通過。TRX 與受限 receipt 完整路徑及 SHA 已記於 `review.md` 與工作包報告。進度資料改為「實機待補（已接 D365）」；跨包 F8 保留 R2-A-036。G4-2 PaymentProfileId 另屬後續阻擋，不影響本子任務驗收。
