@@ -6,7 +6,7 @@
   "risk": "high",
   "domain": "backend",
   "currentPhase": "implementation",
-  "nextAction": "D365APP01 WinRM/WSDL 已唯讀確認恢復，七來源 fresh plan 為 0 操作、Published verify 0 項。GoodShepherd2Test PaymentProfileId 仍缺，受限設定寫入命令遭政策在啟動前拒絕，未寫入並已釋放鎖。F12 外掛與 Dataverse runtime authority 離線實作已存在，F12WindowsClockTests 10/10 通過；下一步核對並完成受控 register/apply/rollback CLI 可信證據來源與 fault-injection，缺件時保持 fail closed。首次註冊六項實機證據未完成。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "D365APP01 WinRM/WSDL 已唯讀確認恢復，七來源 fresh plan 為 0 操作、Published verify 0 項。GoodShepherd2Test PaymentProfileId 仍缺，受限設定寫入命令遭政策在啟動前拒絕，未寫入並已釋放鎖。F12 父部署 95 通過／14 略過、外掛執行期 301 通過、WindowsClock 10 通過，均為離線安全入口測試；F12ParentV2Plugin 與 Dataverse runtime authority 已存在，但受控部署 CLI 的可信現場證據收集及 register/apply/verify/rollback 路由未完成。下一步核對 CLI 架構與可信證據來源，維持父 Action fail closed。六項首次註冊實機證據未完成。外部雙模型審查因供應商額度不足未完成。",
   "createdAt": "2026-12-14T00:30:00+08:00",
   "branch": "gs2/lane-c"
 }
