@@ -15,3 +15,9 @@ c8c5745d1 規格說明及兩個離線狀態向量已有報告記錄；依 01A G1
 - 未啟動 Host、未連線或寫 D365。M5 LiveGS2 測項與 F12 g190–g199 建戶／權威交接仍缺，故資源首末讀回及精確清理也無法做。90 繼續「待判定」。
 - 停止點為 M5 測試環境前置，下一步等待線 C F12 交接及補齊具名 M5 LiveGS2 案例後，開通知窗口只跑缺項。
 - 已核對 wp-reports/GS2-M2-彩排報告.md：標題、逐步結果、第二輪手機標註及「待判定」均符合 05 §4，未重跑已通過案例。
+
+2026-12-16 00:05 Asia/Taipei (UTC+08:00)
+
+- 新增 `SpeechMessageProducts.GoodShepherd2.Web.Tests/Billing/M5BillingLiveTests.cs`。Release 建置 0 警告／0 錯誤；安全入口 `ListTests` 現在列出唯一 `Category=LiveGS2 AND WP=M5` 測項。
+- 案例只接受受控 `GS2_M5_F12_MANIFEST`，先核對 goodshepherd20、g190–g199、測試旗標與 Account，再建立／重播／讀回／精確清理自有帳期與付款嘗試。F12 manifest 未交付前未執行 D365 寫入。
+- M5 仍待 F12 父 Action、測試教會、權威清理交接及資源首末基線，90 維持「待判定」。

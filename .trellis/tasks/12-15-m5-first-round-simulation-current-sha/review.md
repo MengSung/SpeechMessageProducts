@@ -11,3 +11,8 @@
 - 最新整合 SHA `f264bf01dcd029e076701429cdb55a35420ef3a9` 上，只列舉 `Category=LiveGS2 AND WP=M5`，沒有執行測試。Web/Core/Deployment 相關測試組均無符合案例。列舉回執在 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\live-discovery-capture-20261215\`。
 - 外部雙模型審查因供應商額度不足未完成；依使用者指示不呼叫或重試，不標示通過。
 - M5 仍有測試註冊、F12 建戶／權威交接、資源首末讀回與精確清理缺口；90 保持「待判定」。
+2026-12-16 00:12 Asia/Taipei (UTC+08:00)｜本地檢查
+
+- 新增 M5BillingLiveTests，正式資料端測項具備 F12 manifest 守門、組織／測試旗標／g190–g199 核對、同鍵重播、RowVersion 精確清理及零殘留斷言。
+- Release Web.Tests 建置 0 警告／0 錯誤，文件說明守門 3,586／0；ListTests 列出唯一 WP=M5 LiveGS2 案例，尚未執行寫入。
+- 外部雙模型審查因供應商額度不足未完成，依指示不呼叫或重試。

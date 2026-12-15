@@ -5,8 +5,8 @@
   "complexity": "M",
   "risk": "medium",
   "domain": "product",
-  "currentPhase": "implementation",
-  "nextAction": "補齊具名 M5 LiveGS2 測試案例並取得線 C 的 F12 測試教會／權威交接後，開通知窗口完成缺失的全 Host、資源首末讀回與精確清理",
+  "currentPhase": "review",
+  "nextAction": "等待線 C 提供 F12 manifest／父 Action 權威清理交接後，執行 M5 LiveGS2 並取得資源首末基線",
   "createdAt": "2026-12-15T22:25:00+08:00",
   "branch": "codex/gs2-a-annual-1214"
 }

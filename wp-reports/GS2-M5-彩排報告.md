@@ -141,3 +141,8 @@ M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同
 這次沒有啟動全 Host、未連線或寫入 D365，未呼叫銀行或 LINE。由於 M5 沒有可執行的 LiveGS2 案例，且線 C 尚未交付 F12 父 Action／g190–g199 測試教會及權威清理交接，無法以本機全 Host 代替缺失的測項或 F12 前置。也沒有同輪 D365 資源首末讀回。M5 保持「待判定」，未將列舉結果視為通過；手機步驟仍列第二輪。需待線 C 交接並建立具名 M5 LiveGS2 案例後，再開寫入通知窗口，僅執行缺少步驟與精確清理。
 
 另核對 wp-reports/GS2-M2-彩排報告.md：標題含「第一輪模擬」，逐步結果有列，且報告與 90 均維持「待判定」，手機步驟標為第二輪，符合 05 §4；沒有缺口，不補跑已通過案例。
+## 2026-12-16 00:05 Asia/Taipei (UTC+08:00)｜補上 M5 自有資料端 LiveGS2 入口
+
+已新增 `SpeechMessageProducts.GoodShepherd2.Web.Tests/Billing/M5BillingLiveTests.cs`，提交前在 Release 建置 0 警告／0 錯誤。案例標記 `Category=LiveGS2`、`WP=M5`，只使用正式 `D365BillingAuthority`，以受控 `GS2_M5_F12_MANIFEST` 指向 ProgramData M5 證據目錄，並在 D365 I/O 前核對 goodshepherd20、GoodShepherd2、g190–g199、測試旗標及 Account 主鍵。案例預定驗證本包帳期與付款嘗試的建立、同鍵重播、讀回、RowVersion 精確清理與 Remaining=0；不呼叫銀行、LINE 或手機。
+
+目前只完成列舉，尚未執行案例。最新安全入口清單已列出唯一測項，但線 C 尚未交付可核對的 F12 manifest／父 Action 權威清理入口，因此不得開寫入窗口。M5 仍維持「待判定」；F12 交接後只執行此案例及未完成的資源首末讀回。
