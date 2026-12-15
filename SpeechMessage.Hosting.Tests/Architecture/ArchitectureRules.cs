@@ -756,7 +756,8 @@ internal static class ArchitectureRules
 
     /// <summary>只有精確部署 Plugin、Workflow 與 F3 平台組件名稱取得 net462 沙箱規則。</summary>
     private static bool IsSandbox(string name) => name is "SpeechMessage.Dynamics.Plugins" or
-        "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject or Gs2GuardProject;
+        "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject or Gs2GuardProject or
+        "SpeechMessage.Dynamics.F12.Plugins";
 
     /// <summary>三個精確主機具有獨立啟動與授權邊界，不得彼此參考產品外殼；名稱前綴不授予主機權限。</summary>
     private static bool IsHost(string name) => name is "SpeechMessageProducts.ChurchReport"
@@ -811,9 +812,10 @@ internal static class ArchitectureRules
         // F9 必須高於 Access 50，並低於既有產品 Hosting 60；不能移動其他層級換取合法參考。
         "SpeechMessage.Approvals" => 55,
         "SpeechMessageProducts.GoodShepherd.Hosting" => 60,
-        "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook"
+            "SpeechMessageProducts.ChurchReport" or "SpeechMessageProducts.LineWebhook"
             or "SpeechMessageProducts.GoodShepherd2.Web" or "SpeechMessage.Dynamics.Plugins"
-            or "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject or Gs2GuardProject => 100,
+            or "SpeechMessage.Dynamics.Workflows" or F3PlatformPluginProject or Gs2GuardProject
+            or "SpeechMessage.Dynamics.F12.Plugins" => 100,
         "SpeechMessage.Dynamics.Deployment" or "LegacyGolden" or "PluginHarness" => 110,
         _ => -1
     };

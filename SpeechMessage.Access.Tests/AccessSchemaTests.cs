@@ -244,12 +244,12 @@ public sealed class AccessSchemaTests
         {
             var args = new List<string> { command, "--org", organization };
             if (command == "apply") args.AddRange(["--plan", "synthetic-reviewed-plan.json"]);
-            object?[] parameters = [args.ToArray(), organization, null, null, null, null, null];
+            object?[] parameters = [args.ToArray(), organization, null, null, null, null, null, null, null];
             Assert.Equal(true, method.Invoke(null, parameters));
-            Assert.Null(parameters[3]);
-            Assert.Null(parameters[6]);
+            Assert.Empty((IReadOnlyList<string>)parameters[3]!);
+            Assert.Null(parameters[7]);
             args.AddRange(["--schema", Path.Combine("d365", "schema", "platform", "f8-access.schema.json")]);
-            parameters = [args.ToArray(), organization, null, null, null, null, null];
+            parameters = [args.ToArray(), organization, null, null, null, null, null, null, null];
             Assert.Equal(false, method.Invoke(null, parameters));
         }
     }

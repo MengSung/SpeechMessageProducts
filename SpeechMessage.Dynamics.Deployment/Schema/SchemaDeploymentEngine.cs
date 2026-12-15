@@ -1382,17 +1382,18 @@ internal sealed class SchemaDeploymentEngine
     /// <summary>依已驗證定義建構純 SDK 欄位。保留實體預設與核定的單欄稽核要求，不取用服務或修改既有欄位。</summary>
     internal static AttributeMetadata Attribute(SchemaField field, bool audit, int language)
     {
+        if (field.Type is "bigint" or "uniqueidentifier")
+            throw new InvalidDataException("Custom BigInt and UniqueIdentifier attributes are not supported. Use a bounded Integer or String field.");
+
         AttributeMetadata attribute = field.Type switch
         {
             "string" => new StringAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.Text },
             "memo" => new MemoAttributeMetadata { MaxLength = field.MaxLength, Format = StringFormat.TextArea },
             "integer" => new IntegerAttributeMetadata { MinValue = field.Minimum ?? int.MinValue, MaxValue = field.Maximum ?? int.MaxValue, Format = IntegerFormat.None },
-            "bigint" => new BigIntAttributeMetadata(),
             "boolean" => new BooleanAttributeMetadata
             {
                 OptionSet = BooleanOptions(field, language)
             },
-            "uniqueidentifier" => new UniqueIdentifierAttributeMetadata(),
             "datetime" when field is { Behavior: "DateOnly", Format: "DateOnly" } =>
                 new DateTimeAttributeMetadata { DateTimeBehavior = DateTimeBehavior.DateOnly, Format = DateTimeFormat.DateOnly },
             "datetime" when field is { Behavior: "UserLocal", Format: "DateOnly" } =>
