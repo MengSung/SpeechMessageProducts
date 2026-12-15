@@ -5,8 +5,8 @@
   "complexity": "L",
   "risk": "high",
   "domain": "backend",
-  "currentPhase": "implementation",
-  "nextAction": "CR-A-016 已讀回，G4-4 已交接待核定平台配對，G3-0 46／46。三個測試主體確認零權限。續辦 F12 專用權限、主動作身分分離、獨立時鐘和清理清冊，首次註冊六項實機證據待驗。外部雙模型審查因供應商額度不足未完成。",
+  "currentPhase": "review",
+  "nextAction": "修正結構型別、CLI 反射與 F12 架構分類後，重跑完整 Release 守門，再執行 G4-4 測試帳戶唯讀觸發核對與通知窗口。",
   "createdAt": "2026-12-04T01:46:00+08:00",
   "branch": "gs2/lane-c",
   "reviewStatus": "外部雙模型審查因供應商額度不足未完成"
