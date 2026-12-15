@@ -117,3 +117,6 @@ TRX 保存於 `C:/ProgramData/SpeechMessage/evidence/gs2/first-round/lane-c-cont
 CR-A-012 基準檔仍使用版控中的 `SpeechMessage.Dynamics.Deployment.Tests\TestData\cr-a-012-published-baseline.json`。本次重跑未出現因基準缺失的三案失敗，沒有略過，也沒有改用其他快照。若結案守門日後再次出現該三案基準缺失，仍須記為「待線 C 提供基準後重跑」。
 
 M5 仍未取得 F12 測試教會、同輪 D365 資源首末基線、測試站同 SHA 部署回執及手機步驟，因此 90 的 M5 仍維持「待判定」。
+
+## 線 C 同 SHA 旁證（2026-12-15 21:39 Asia/Taipei (UTC+08:00)）
+線 C 以同一整合 SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2` 使用共用安全入口完成更完整的 M2–M5 離線篩選，總計 196／196 通過、0 失敗、0 略過；其中 M5 118／118。完整報告與原始 TRX 位於 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\wp-reports\GS2-C-M2-M5同SHA離線彩排複驗-20261215.md`，摘要 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m2-m5-same-sha-20261215-2127\summary.json`，SHA-256 `4D58475B2D2A5BB2F894C5E128DB5044A7496CC60186396BDC1E12BC3FE1A5EC`。此旁證仍屬離線合成測試，不證明 F12 測試教會、D365／測試站部署、同輪資源基線、手機或跨包權威實機，90 維持「待判定」。
