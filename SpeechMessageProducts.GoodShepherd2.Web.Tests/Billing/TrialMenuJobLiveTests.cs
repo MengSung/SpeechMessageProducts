@@ -2,7 +2,7 @@
 檔案整體說明
 目的與定位：G4-2 在 goodshepherd20／g201 驗證試用宮格換版與排程自有資料表的正式 adapter 閉環。
 主要流程：以正式付款意圖資料端建立本輪綁卡意圖，使用測試替身提供銀行成功證據，再以 SDK 保存本輪生命週期前置、建立換版工作及兩個既有同 Channel 宮格的正式資料列；同一操作重播、讀回及精確清理後，還原 Account 原始欄位。
-使用邊界與不變條件：只連 goodshepherd20 測試組織及核定 g201，銀行、LINE、F4、F5、正式環境均不呼叫。宮格只讀既有資料，缺少兩筆同 Channel 宮格時不建立新宮格並寫入協作通知。
+使用邊界與不變條件：只連 goodshepherd20 測試組織及核定 g201，銀行、LINE、F4、F5、正式環境均不呼叫。建立前先唯讀核對 new_menuset 的外掛步驟與啟用流程；若有任何自動化依賴即停止。沒有外部自動化時，依核定方案只在 g201 同一 Channel 建立兩筆帶本輪識別的測試宮格，並在 finally 以 RowVersion 精確刪除，不觸碰既有列。
 資源與生命週期：測試鎖、SDK lease、組態容器及診斷器均由本案例擁有並以 using／finally 釋放；清理只接受本輪 GUID、固定教會及 RowVersion，任何歧義都保留資料並使測試失敗。外部權威替身只注入 D365TrialLifecycleStore 的測試案例，不註冊正式 Host DI。
 驗證方式：成功案例必須證明 new_gs2menuswap 與 new_gs2trialjob 建立、同鍵重播、讀回及零殘留；末端任何例外均在交易後以原鍵清理並記錄完整回執路徑。
 */
@@ -16,6 +16,8 @@ using SpeechMessage.Scheduling;
 using SpeechMessageProducts.GoodShepherd.Core.Activation;
 using SpeechMessageProducts.GoodShepherd.Core.Lifecycle;
 using SpeechMessageProducts.GoodShepherd2.Web.Billing;
+using SpeechMessageProducts.GoodShepherd2.Web.LaneB;
+using SpeechMessageProducts.GoodShepherd2.Web.Menus;
 using SpeechMessageProducts.GoodShepherd2.Web.Onboarding;
 using SpeechMessageProducts.GoodShepherd2.Web.Scheduling;
 using SpeechMessageProducts.GoodShepherd2.Web.Tests.Onboarding;
@@ -40,10 +42,10 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
     /// <summary>建立測試前置、執行換版與排程資料列閉環，最後精確清理且核對零殘留。</summary>
     [Fact]
     [Trait("Category", "LiveGS2")]
-    [Trait("WP", "G4-2")]
+    [Trait("WP", "G4-2-MENU-LIVE-005")]
     public async Task TrialMenuAndJob_G201_CreateReplayReadbackAndExactCleanup()
     {
-        using var handle = G1ApplicationLiveLock.OpenD365("G4-2");
+        using var handle = G1ApplicationLiveLock.OpenD365("G4-2-MENU-LIVE-005");
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SpeechMessage");
         var tenant = QuotaLedgerLiveTests.ReadTenant(root);
         var config = ApplicationD365LiveTests.OpenConnectionConfiguration();
@@ -63,18 +65,21 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
         Guid channelId = Guid.Empty;
         Guid originalMenu = Guid.Empty;
         Guid destinationMenu = Guid.Empty;
+        var createdMenus = new List<Guid>(capacity: 2);
         bool accountChanged = false;
         bool intentCreated = false;
         bool claimCreated = false;
         bool jobCreated = false;
         bool swapCreated = false;
         bool lifecycleRecorded = false;
+        bool cleanupPassed = true;
         try
         {
             var probe = GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
             {
                 QuotaLedgerLiveTests.VerifyOrganization(service);
                 QuotaLedgerLiveTests.VerifyTestTenant(service, tenant);
+                VerifyNoExternalMenuAutomation(service);
                 var account = service.Retrieve("account", tenant, new ColumnSet("new_product", "new_lifecyclestatus", "new_trialgeneration", "new_trialenddate", "new_channelslot", "versionnumber"));
                 originalAccount = account;
                 if (account.GetAttributeValue<EntityReference>("new_channelslot") is not { LogicalName: "new_channelslot" } slot)
@@ -93,7 +98,24 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
                 query.Criteria.AddCondition("new_channelid", ConditionOperator.Equal, channelId);
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
                 var menus = service.RetrieveMultiple(query).Entities;
-                if (menus.Count < 2) return false;
+                if (menus.Count < 2)
+                {
+                    var menuStore = D365MenuSetStore.OpenPublished(service, tenant, channelId, ct);
+                    var operationToken = operation.ToString("N")[..24];
+                    var trialVersion = "G42-T-" + operationToken;
+                    var productionVersion = "G42-P-" + operationToken;
+                    var trial = menuStore.Upsert("①", trialVersion, D365MenuSetState.Creating,
+                        null, null, null, null, ct);
+                    var production = menuStore.Upsert("①", productionVersion, D365MenuSetState.Creating,
+                        null, null, null, null, ct);
+                    if (trial == Guid.Empty || production == Guid.Empty || trial == production)
+                        throw new InvalidOperationException("g201 測試宮格建立未取得兩個不同主鍵。");
+                    createdMenus.Add(trial);
+                    createdMenus.Add(production);
+                    menus = service.RetrieveMultiple(query).Entities;
+                    if (menus.Count < 2)
+                        throw new InvalidOperationException("g201 測試宮格建立後仍不足兩筆同 Channel 列。");
+                }
                 originalMenu = menus[0].Id;
                 destinationMenu = menus[1].Id;
                 return true;
@@ -107,7 +129,8 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
 
             var trialConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["GoodShepherd2:TrialMaintenance:PaymentProfileId"] = Guid.NewGuid().ToString("D"),
+                ["GoodShepherd2:TrialMaintenance:PaymentProfileId"] = ReadExistingTrialProfile(manager, tenant, ct)?.ToString("D") ??
+                    Environment.GetEnvironmentVariable("GS2_G1_3_PAYMENT_PROFILE_ID"),
                 ["Payment:Profiles:JesusTest:Provider"] = "Sinopac",
                 ["Payment:Profiles:JesusTest:Environment"] = "Sandbox",
                 ["Payment:Profiles:JesusTest:Credentials:ShopNo"] = "synthetic",
@@ -208,7 +231,6 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
         }
         finally
         {
-            bool cleanupPassed = true;
             try
             {
                 GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
@@ -250,6 +272,30 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
                         foreach (var audit in service.RetrieveMultiple(auditQuery).Entities)
                             service.Delete("new_auditentry", audit.Id);
                     }
+                    foreach (var menuId in createdMenus)
+                    {
+                        var query = new QueryExpression("new_menuset")
+                        {
+                            ColumnSet = new ColumnSet("versionnumber"),
+                            TopCount = 2
+                        };
+                        query.Criteria.AddCondition("new_menusetid", ConditionOperator.Equal, menuId);
+                        foreach (var row in service.RetrieveMultiple(query).Entities)
+                        {
+                            if (row.Id != menuId || string.IsNullOrWhiteSpace(row.RowVersion))
+                            {
+                                cleanupPassed = false;
+                                continue;
+                            }
+                            service.Execute(new Microsoft.Xrm.Sdk.Messages.DeleteRequest
+                            {
+                                Target = new EntityReference("new_menuset", row.Id) { RowVersion = row.RowVersion }
+                            });
+                        }
+                        query.Criteria.AddCondition("new_menusetid", ConditionOperator.Equal, menuId);
+                        if (service.RetrieveMultiple(query).Entities.Count != 0)
+                            cleanupPassed = false;
+                    }
                     return true;
                 }, CancellationToken.None);
                 if (intentCreated && intentId != Guid.Empty)
@@ -263,6 +309,60 @@ public sealed class TrialMenuJobLiveTests(ITestOutputHelper output)
             Directory.CreateDirectory(evidenceDirectory);
             File.WriteAllText(Path.Combine(evidenceDirectory, "cleanup.json"), JsonSerializer.Serialize(new { cleanupPassed, remaining = cleanupPassed ? 0 : -1 }));
         }
+        Assert.True(cleanupPassed, "G4-2 測試宮格或其他本輪資料未能精確清理。");
+    }
+
+    /// <summary>只讀取 g201 已存在的測試原商戶設定，避免以隨機識別冒充已核定 profile。</summary>
+    private static Guid? ReadExistingTrialProfile(IDataverseConnectionManager manager, Guid tenantId, CancellationToken ct) =>
+        GoodShepherd2SchedulingCrmLease.Execute(manager, OrganizationId, service =>
+        {
+            var query = new QueryExpression("new_paymentintent")
+            {
+                ColumnSet = new ColumnSet("new_originalpaymentprofileid"),
+                TopCount = 5
+            };
+            query.Criteria.AddCondition("new_tenantid", ConditionOperator.Equal, tenantId);
+            foreach (var row in service.RetrieveMultiple(query).Entities)
+            {
+                if (Guid.TryParseExact(row.GetAttributeValue<string>("new_originalpaymentprofileid"), "D", out var profile) && profile != Guid.Empty)
+                    return (Guid?)profile;
+            }
+            return null;
+        }, ct);
+
+    /// <summary>
+    /// 唯讀確認 new_menuset 沒有會把測試列送往 LINE 或外部服務的 Dataverse 外掛／流程。
+    /// 查核失敗或查到任何啟用自動化都停止建立，避免測試資料產生不可逆外部副作用。
+    /// </summary>
+    private static void VerifyNoExternalMenuAutomation(IOrganizationService service)
+    {
+        var filters = service.RetrieveMultiple(new QueryExpression("sdkmessagefilter")
+        {
+            ColumnSet = new ColumnSet("sdkmessagefilterid", "primaryobjecttypecode"),
+            Criteria = new FilterExpression(LogicalOperator.And)
+        }).Entities.Where(row => string.Equals(row.GetAttributeValue<string>("primaryobjecttypecode"), "new_menuset", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        if (filters.Length > 0)
+        {
+            var filterIds = filters.Select(row => row.Id).ToArray();
+            var steps = service.RetrieveMultiple(new QueryExpression("sdkmessageprocessingstep")
+            {
+                ColumnSet = new ColumnSet("sdkmessageprocessingstepid", "statecode", "name"),
+                Criteria = new FilterExpression(LogicalOperator.And)
+            }).Entities.Where(row => row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0 &&
+                filterIds.Contains(row.GetAttributeValue<EntityReference>("sdkmessagefilterid")?.Id ?? Guid.Empty)).ToArray();
+            if (steps.Length > 0)
+                throw new InvalidOperationException("new_menuset 存在啟用 Dataverse 外掛步驟，禁止自建測試宮格。");
+        }
+
+        var workflows = service.RetrieveMultiple(new QueryExpression("workflow")
+        {
+            ColumnSet = new ColumnSet("workflowid", "name", "statecode"),
+            Criteria = new FilterExpression(LogicalOperator.And)
+        }).Entities.Where(row => row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 1 &&
+            string.Equals(row.GetAttributeValue<string>("primaryentity"), "new_menuset", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (workflows.Length > 0)
+            throw new InvalidOperationException("new_menuset 存在啟用 Dataverse 流程，禁止自建測試宮格。");
     }
 
     private static void WriteAssistance(string conclusion, string kind)
