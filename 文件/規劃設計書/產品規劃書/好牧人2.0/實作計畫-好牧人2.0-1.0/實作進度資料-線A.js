@@ -7,7 +7,7 @@
 window.GS2_PROGRESS = window.GS2_PROGRESS || {};
 window.GS2_PROGRESS.A = {
   lane: 'A',
-  lastUpdated: '2026-12-15T19:52:00+08:00',
+  lastUpdated: '2026-12-15T21:57:00+08:00',
   packages: {
     '開工': { status: '完成（自動測試通過）', started: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原開工時間未記錄）', finished: '補記 2026-12-04 23:15 Asia/Taipei (UTC+08:00)（原完成時間未記錄）', commit: '25aa562383fec1905d50cb86094c66ecf8cc5874', pending: '', report: '' },
     'G1-0a': { status: '完成（測試環境實機）', started: '2026-12-03 19:09 Asia/Taipei (UTC+08:00)', finished: '2026-12-04 00:34 Asia/Taipei (UTC+08:00)', commit: 'd0b86159174ee8c5f0301321c2252902a9651fda', pending: '', report: 'wp-reports/GS2-G1-0a-回報.md' },
@@ -26,6 +26,7 @@ window.GS2_PROGRESS.A = {
     'G5-2': { status: '完成（自動測試通過）（縮減）', started: '補記 2026-12-06 18:58 Asia/Taipei (UTC+08:00)（原開包時間未記錄）', finished: '2026-12-07 15:09 Asia/Taipei (UTC+08:00)', commit: 'f805e53cad1b8715565925e603c673d833d5b17d', pending: '2026-12-08 03:56 Asia/Taipei (UTC+08:00)｜G5-0 已發布重播具名 4／4。53 項計數涵蓋 1 個測試教會與 40 張零筆業務表，12 張及問卷三表仍未核驗。M5 待補，D12 未核准。見 R2-A-031、033。', report: 'wp-reports/GS2-G5-2-轉正式準備清單.md' }
   },
   log: [
+    '2026-12-15 21:57 Asia/Taipei (UTC+08:00)｜M5 模擬依整合 SHA 8dbba57a 重基複驗。線 A 具名離線 125／125，線 C 同 SHA 完整 M2–M5 196／196（M5 118／118），均零失敗、零略過。線 A TRX 摘要 C:/ProgramData/SpeechMessage/evidence/gs2/M5/rebase-8dbba57a-20261215/rebase-summary.json；線 C 完整報告及 SHA 摘要見 GS2-M5-彩排報告。F12 測試教會、同輪 D365 資源基線、同 SHA 測試站部署讀回及手機仍待，90 維持待判定。',
     '2026-12-15 16:14 Asia/Taipei (UTC+08:00)｜G4-4 正式 D365DashboardDataAuthority 在 goodshepherd20 完成核定平台快照建立、完整讀回、RowVersion 精確清理與零殘留；G4-4-D365 LiveGS2 2／2。TRX D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g44-live-20261215-post-reboot-configured/tests_net10.0_20261215161356.trx；受限回執 C:/ProgramData/SpeechMessage/evidence/gs2/G4-4/20261215T081351Z-a88f870498594436adcbb4491af28749/receipt.json。程序設定已清除，F8 仍列 R2-A-036。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-15 01:05 Asia/Taipei (UTC+08:00)｜G3-4 最新 Published 版 LiveGS2 1／1；750 項交易讀回 1,121 列，751 項末筆衝突回滾（386 前置版本不變、建立 0），成功後精確清理 1,121、殘留 0。TRX D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g34-annual-refresh-20261215-vmboot/tests_net10.0_20261215010322.trx；資料證據 C:/ProgramData/SpeechMessage/evidence/gs2/G3-4/GS2A-36a483a46c214193ae5fd7430e57d733/intent.json、C:/ProgramData/SpeechMessage/evidence/gs2/G3-4/GS2A-36a483a46c214193ae5fd7430e57d733/rollback.json、C:/ProgramData/SpeechMessage/evidence/gs2/G3-4/GS2A-36a483a46c214193ae5fd7430e57d733/readback.json、C:/ProgramData/SpeechMessage/evidence/gs2/G3-4/GS2A-36a483a46c214193ae5fd7430e57d733/cleanup.json。外部雙模型審查因供應商額度不足未完成。',
     '2026-12-15 00:51 Asia/Taipei (UTC+08:00)｜G3-4 以線 C 最新 Published export 離線核對差勤結構、new_eventkind 六值及 Active keys 後，安全入口 LiveGS2 於 SDK 建連收到 HTTP 503，未送查詢或寫入。遠端唯讀查核記錄 D365APP01 監控 SQL 連線錯誤及 D365DC01:1433 不通，該主機 SQL 相依關係未證實。TRX D:/音訊科技產品/系統平台/SpeechMessageProducts/.worktrees/gs2-lane-a/TestResults/gs2/g34-annual-refresh-20261215/tests_net10.0_20261215004452.trx；先前 12/14 22:09 的 750／751 成功 LiveGS2 回執仍有效。外部雙模型審查因供應商額度不足未完成。',
