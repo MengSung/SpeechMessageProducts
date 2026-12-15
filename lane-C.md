@@ -55,3 +55,7 @@ WinRM 唯讀確認 D365APP01 的 CRM Async、Monitoring、Sandbox、Unzip 及 Wi
 同 SHA 離線回執仍為 M2–M5 196／196 與 M6 G5-1 5／5，雜湊及完整路徑見 wp-reports/GS2-C-M2-M5同SHA離線彩排複驗-20261215.md 與 wp-reports/GS2-M6-彩排報告.md。線 B 的 M3／M4 owner 報告尚未補 facfc4 同 SHA，故既有 M6 不滿足 owner 報告完成後再跑的次序；90 的 M2–M6 仍為「待判定」。
 整合前置仍未完成：線 C HEAD d9404fb976c464450b7f7feb4c025751bd58076c，整合遠端 facfc4dde29e0f351f09a905fd48398182c8e828，遠端獨有 1、本線獨有 27；自有舊 gs2-merge.lock 解除命令曾遭執行政策拒絕，沒有改用強推或替代整合方式。F12 父 Action 未註冊／啟用，最新唯讀錨點資料列不存在；可信 runtime evidence collector、受控 register／verify／rollback 與六項首次註冊證據未齊，apply 維持關閉。12/16 21:00 檢查點有風險；條件式最早預估 12/17 18:00，須維運先交獨立錨點 writer 權責與已提交高水位讀回，來源缺席時無法可靠估時。外部雙模型審查因供應商額度不足未完成。第一輪未結案。
 下一步：取得原鎖路徑操作權限後，按 02 §5.2 重核並整合線 C 提交；通知線 B／A 在各自工作樹補齊 M3／M4／M5 owner 報告後，以 facfc4 同 SHA 重跑 M6；F12 先補獨立時鐘錨點權威、runtime evidence 與受控 CLI，證據齊備前不註冊、不啟用。
+
+2026-12-16 04:16 Asia/Taipei (UTC+08:00)｜F12 HEAD 18d12f722 離線複驗
+目前線 C HEAD `18d12f722290e8327762632d1921c456fac02e25` 的 F12 離線 Release 測試已重跑：Deployment F12Parent 95 通過、14 略過、0 失敗；Platform F12 301／301；F12WindowsClock 10／10。略過不計通過。完整 TRX 絕對路徑與 SHA 見 `wp-reports/GS2-C-F12-clock-authority-row-readback-20261216.md`。未連線／寫入 D365。父 Action 未註冊、未啟用，apply 仍關閉，因獨立時鐘錨點 writer／高水位權威讀回、可信 runtime collector、受控 CLI 及六項首註冊證據未齊。整合遠端仍為 `facfc4dde29e0f351f09a905fd48398182c8e828`，本線有 29 個獨有提交、遠端有 1 個獨有提交；自有逾時合併鎖解除曾遭執行政策拒絕，未強推或改走替代方式。M3／M4 owner 報告尚未引用同 SHA 結果，M6 不標最終順序完成。外部雙模型審查因供應商額度不足未完成。
+可驗證下一步：在政策允許解除線 C 自有過期鎖後，先重核鎖、Git 程序及兩端 SHA，再按 02 §5.2 不強推整合；線 B 補齊 M3／M4 owner 同 SHA 報告且線 A M5 報告整合後，再以該共同 SHA 重跑 M6。F12 必須先取得獨立錨點 writer 權責與高水位權威讀回，才續受控首次註冊流程。

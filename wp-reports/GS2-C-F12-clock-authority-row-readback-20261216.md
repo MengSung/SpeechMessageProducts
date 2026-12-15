@@ -58,3 +58,11 @@ M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候
 ## 2026-12-16 03:36 Asia/Taipei (UTC+08:00)｜補齊歷史原件變數後重跑 F12Parent
 
 首次重跑只提供 V2 options 原件，結果 108 通過、1 略過、0 失敗；略過項明確指出缺少 `GS2_CX034_REGISTRATION_EVIDENCE`，沒有將它計為通過。補設該變數指向已核對 SHA 的歷史 registration 原件後，透過共同安全入口在目前線 C HEAD 重跑，結果 109／109 通過、0 略過、0 失敗。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-archive-replay-complete-20261216\tests_net10.0_20261216033633.trx`，SHA-256 `618A21687A52031BB13BC2D6C41166C6C3FC02EAE26478318A500CF7459C2F82`。使用的兩份歷史原件及 SHA 已列於本報告 02:21 記錄。這是離線重播，不代表本輪 D365 已註冊或完成六項實機驗收，未連線或寫入 D365。
+
+## 2026-12-16 04:14 Asia/Taipei (UTC+08:00)｜HEAD 18d12f722 F12 離線定向複驗
+
+在線 C HEAD `18d12f722290e8327762632d1921c456fac02e25` 使用 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 串行執行，啟動器有效篩選均排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2 與 Live。Deployment.Tests 的 F12Parent 結果為 95 通過、14 略過、0 失敗；14 個略過保留為未完成證據，未計通過。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-18d12f722-20261216\tests_net10.0_20261216041443.trx`，SHA-256 `0C37E94C08681396977F1566482B02624C24703BF0021D56407673E337A6566A`。
+
+Platform.Plugins.Tests 的 F12 結果 301／301 通過、0 略過、0 失敗。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-platform-current-18d12f722-20261216\tests_net48_20261216041520.trx`，SHA-256 `6D9D26095739DCEB4F016DB111C8A2022ACE9C493C98A92E5B00DB88BDB8C56F`。同專案 F12WindowsClock 10／10 通過、0 略過、0 失敗；TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-clock-current-18d12f722-20261216\tests_net48_20261216041527.trx`，SHA-256 `D8E1BE45711DCA4C687BCA8198324BC76A0A23B2A90734F86D2B19640E8BB370`。
+
+本輪只有離線測試，未連線或寫入 D365。測試沒有補足獨立時鐘錨點 writer／高水位服務、可信 runtime evidence collector、父 Action register／verify／rollback CLI 與六項首次註冊證據；父 Action 未註冊／啟用，apply 維持關閉。Release 建置有既有 `ChannelCredentialExecutor.cs(30,78)` CS8632 警告，非本輪修改。外部雙模型審查因供應商額度不足未完成。
