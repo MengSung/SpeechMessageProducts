@@ -1,23 +1,12 @@
 {
-
   "id": "12-14-gs2-lane-c-r1-f12-continuation",
-
   "title": "續辦線 C 第一輪 F12 接線與無自有表包狀態核對",
-
   "status": "in_progress",
-
   "complexity": "L+",
-
   "risk": "high",
-
   "domain": "backend",
-
   "currentPhase": "implementation",
-
-  "nextAction": "17:20 重啟後 WinRM、WSDL 三次 HTTP 200 與 SDK metadata export 已確認，SHA 未變，唯讀回執已更新。續做第一個未完成項，優先離線完成 F12 受控證據／CLI 缺口、核對 G5-1 L2 與 R2-B-006 權限交接；保留 G4-2 PaymentProfileId 與 F12 首次註冊未完成狀態。",
-
+  "nextAction": "18:14 G1-7 唯讀 F12 能力讀回在 opt-in 回 ReadbackFailure，未寫入；F12 角色盤點與受控窗口證據已保存。續做其餘第一輪可離線／D365 唯讀項目，待可信 runtime authority、獨立時鐘及五動詞交易回滾證據完整前不註冊父 Action。",
   "createdAt": "2026-12-14T00:30:00+08:00",
-
   "branch": "gs2/lane-c"
-
 }

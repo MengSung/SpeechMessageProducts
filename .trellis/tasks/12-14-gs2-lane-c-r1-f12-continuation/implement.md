@@ -17,3 +17,12 @@
 - [ ] 提交／推送候選與部署路由修正。
 - [ ] 開通知窗口後 apply、verify、Published readback、after export，並通知線 A。
 - [ ] 回覆 G4-4 核定 Account／DataBindingId 交接；缺件維持明確阻擋。
+
+## 2026-12-15 18:14｜本輪追加
+
+- [x] 重啟後唯讀 WinRM／WSDL／metadata export，保留 SHA 與完整路徑。
+- [x] G5-1 離線壓力定向 4／4。
+- [x] F12 離線 ParentActionDeployment 回歸 41／42 通過、1 略過；Preflight 1／13 通過、12 略過。
+- [x] F12 角色窗口與新鮮唯讀身分盤點；拒絕者無權，執行者／操作者既有單權限角色。
+- [ ] G1-7 唯讀 F12 能力讀回在 opt-in 回 ReadbackFailure；待可信 runtime evidence 完整後再做首次註冊。
+
