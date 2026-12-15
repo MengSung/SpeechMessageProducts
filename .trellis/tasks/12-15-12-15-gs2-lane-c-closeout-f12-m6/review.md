@@ -44,3 +44,8 @@ M3／M4／M5 owner 報告待線 A、B 更新。沒有本 SHA 的測試站部署�
 - 原核定逾時鎖解除命令再次在啟動前遭執行政策拒絕，未刪除、未合併、未推送，未改走替代方式。
 - 文件守門 `python tools/RepoQuality/check_file_documentation.py` 為 `checked=3587, failures=0`，`git diff --check` 通過；工作樹僅保留原有未追蹤 `D365變更單.md`。
 - 外部雙模型審查因供應商額度不足未完成，不能標示為通過。第一輪仍未結案。\r\n
+## 2026-12-16 06:19 Asia/Taipei (UTC+08:00)｜F12Parent 最新離線複驗
+
+- 共同安全入口使用已核對的 CX-034 options／registration 歷史原件，F12Parent Release `109/109` 通過、`0` 失敗、`0` 略過。
+- TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-parent-current-0619\tests_net10.0_20261216060522.trx`，SHA-256 `7B2AD6440029A2EE8678E255673CB8FDEF7F741EBD7759269267FE71B8E916F6`。
+- 此為離線歷史原件重播，不是目前 D365 註冊或六項首次註冊實機證據。外部雙模型審查因供應商額度不足未完成。
