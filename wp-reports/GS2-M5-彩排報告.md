@@ -44,6 +44,19 @@ GS2-M5-001 的 D12 狀態缺陷已由 `be683beec` 修正。本次整合基準上
 外部雙模型審查因供應商額度不足未完成，依使用者指示不重試。銀行書面幣別證明、手機及跨包權威仍依第二輪清冊辦理。未知銀行原單未查詢、未重建、未入帳、未配發。
 
 ---
+## 2026-12-15 22:25 Asia/Taipei (UTC+08:00)｜整合最新 SHA 定向複驗
+
+線 A 工作樹已快轉至整合遠端 `0bddf85b8ab49532d492b232ddf44fd89af67752`，測試時本機 HEAD 與 `origin/1.0.2.0.ImpletementGoodShepherd2.0.worktree` 相同。依安全測試入口，只重跑整合後受影響的 M5 帳期時間軸與生命週期向量，未執行全方案測試。
+
+| 測項 | 結果 | TRX 完整路徑 | SHA-256 |
+|---|---|---|---|
+| `Billing_FullTimelineWithFakeClock` net10.0 | 1／1 通過 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\artifacts\test-results\m5-first-round-0bddf85b8\tests_net10.0_20261215222441.trx` | `37D780BE35B84310A949A9E4DE148EE0AE9285B317FE6D4B33F0C2A9C5D2C756` |
+| `Billing_FullTimelineWithFakeClock` net48 | 1／1 通過 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\artifacts\test-results\m5-first-round-0bddf85b8\tests_net48_20261215222443.trx` | `47154693808FCA53175594A0477A490C52E5FB9EA609C8E5D20F4CCFE9ABD4EC` |
+| `TrialMenu_AcceptsPublishedTrialAndActiveLifecycleStates` net10.0 | 2／2 通過 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-a\artifacts\test-results\m5-first-round-0bddf85b8\tests_net10.0_20261215222505.trx` | `B78AC4FCEA5D59094FDF3704437FA48C235DDCFD33651EEB426ABCE8537B9DDC` |
+
+本次定向結果合計 4／4，0 失敗、0 略過。這些是離線案例，不連 D365、銀行或 LINE。此前整合 SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2` 的 M5 離線套件結果仍見本報告及 `C:\ProgramData\SpeechMessage\evidence\gs2\M5\rebase-8dbba57a-20261215\rebase-summary.json`，不得把不同 SHA 的數量相加宣稱為本 SHA 全套通過。
+
+截至本記錄，F12 父 Action 尚未註冊，g190–g199 尚無可核對的 F12 建戶與權威交接；測試站沒有整合 SHA 的部署讀回，亦未執行本機全 Host 連 goodshepherd20 的 M5 LiveGS2 回合。因既有篩選中沒有 M5 LiveGS2 案例，且測試教會前置未建立，本輪不以其他包的 Live 測試代替。資源首末基線與精確清理讀回尚缺，未建立教會、未寫 D365。手機步驟列第二輪。這些是未完成的測試環境前置，不是已通過的實機驗收；90 維持「待判定」，線 A 第一輪仍進行中。
 ## 歷史先行取證（2026-12-06 起）
 
 2026-12-06 19:09 Asia/Taipei (UTC+08:00)｜帳務、試用、額度與儀表板已有隔離程式回執。G4 正式彩排尚待。
