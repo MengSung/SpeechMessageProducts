@@ -52,3 +52,6 @@ M3／M4／M5 owner 報告待線 A、B 更新。沒有本 SHA 的測試站部署�
 ## 2026-12-16 06:22 Asia/Taipei (UTC+08:00)｜D365APP01 權威來源唯讀盤點
 
 WinRM 唯讀查核確認 W32Time 為 Running／Auto，但沒有 F12、Clock、Authority、HighWater 或 SpeechMessage 名稱的服務與排程。回執 `wp-reports/GS2-C-F12-D365APP01-runtime-authority-inventory-20261216.txt`，SHA-256 `E45E4F4D088442C3BDC5473429248D4A9A1146CC2FD0B726F51E3D4AB8129EA7`。Windows Time 不作獨立 F12 業務權威，F12 apply 仍關閉。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-16 06:24 Asia/Taipei (UTC+08:00)｜goodshepherd20 Published 只讀驗證
+
+目前 HEAD 對 phase 11、phase 12-platform、phase 12-lifecycle 的 SDK verify 均 exit 0，所有替代鍵讀回為 Active。最新 Published metadata 快照 SHA-256 `0D720D679FAF98CF9EEA114E6664F6F98B36A1F77D08AB072F0A38EB72F9C705`。此為結構唯讀證據，不能替代 F12 首次註冊實機證據。外部雙模型審查因供應商額度不足未完成。
