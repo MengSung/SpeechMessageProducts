@@ -66,3 +66,6 @@ M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候
 Platform.Plugins.Tests 的 F12 結果 301／301 通過、0 略過、0 失敗。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-platform-current-18d12f722-20261216\tests_net48_20261216041520.trx`，SHA-256 `6D9D26095739DCEB4F016DB111C8A2022ACE9C493C98A92E5B00DB88BDB8C56F`。同專案 F12WindowsClock 10／10 通過、0 略過、0 失敗；TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-clock-current-18d12f722-20261216\tests_net48_20261216041527.trx`，SHA-256 `D8E1BE45711DCA4C687BCA8198324BC76A0A23B2A90734F86D2B19640E8BB370`。
 
 本輪只有離線測試，未連線或寫入 D365。測試沒有補足獨立時鐘錨點 writer／高水位服務、可信 runtime evidence collector、父 Action register／verify／rollback CLI 與六項首次註冊證據；父 Action 未註冊／啟用，apply 維持關閉。Release 建置有既有 `ChannelCredentialExecutor.cs(30,78)` CS8632 警告，非本輪修改。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-16 06:18 Asia/Taipei (UTC+08:00)｜最新唯讀時鐘錨點重驗
+
+部署工具 `inspect-f12-clock-authority --org goodshepherd20` 已成功取得 SDK 唯讀回執。結果 `exists=false`、`rows=[]`，完整回執為 `C:\ProgramData\SpeechMessage\lanes\gs2\restricted-f12-20261214\clock-authority-20261216-061800.json`，SHA-256 `AD68044CE97C4675E378582BA8D0F7BDB80EB8E6DFE8E87DE309CD389A4CA8BE`。此結果證明目前沒有可讀回的 `new_f12clockauthority` 資料列，不能建立獨立時鐘權威或高水位來源證據；沒有 D365 寫入，F12 首次註冊／apply 維持關閉。
