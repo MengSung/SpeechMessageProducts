@@ -45,3 +45,16 @@
 - 同入口執行 Deployment.Tests F12Parent，95 通過、14 略過、0 失敗；TRX SHA-256 51F7602D1C04B6A7640E6D3CA20EACDFCDBE91E2DBC65D2D3CC08DF8D8A8A0EC。略過不算通過，未連 D365。
 - ToolUtility/Channels/ChannelCredentialExecutor.cs(30,78) 出現 CS8632 警告，該檔未修改。
 - 父 Action 仍未註冊／未啟用。Deployment CLI 尚未具可信證據收集及受控註冊路由；六項實機證據與回滾讀回仍未完成。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 21:48 Asia/Taipei (UTC+08:00)｜可信來源缺口複核
+
+- 線 C 最新 Published export 確認 `new_f12clockauthority` 欄位與 Active key 已發布，但 schema 和 plugin 讀回程式不足以證明錨點寫入者及高水位服務是獨立、受控且本輪新鮮的權威。
+- `DeploymentCli` 沒有 F12 父 Action 專用 register/apply/verify/rollback 路由。現有 `F12ParentRegistration` 只接受 typed evidence，不能由任意 CLI JSON 組裝。
+- 既有 F12 五動詞核心、角色證據和合成回滾測試仍有價值，但不能替代本輪 D365 的五動詞讀回與零殘留證據。父 Action 保持未註冊／未啟用。
+- 完整來源差異及條件式估計見 `wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md`。外部雙模型審查因額度不足未完成。未宣告安全審查或第一輪結案通過。
+
+## 2026-12-15 22:00 Asia/Taipei (UTC+08:00)｜D365APP01 維護來源查核
+
+- 唯讀 WinRM 核實主機為 D365APP01，已辨識的兩個服務健康排程使用相同 `ensure_d365app01_services.ps1`，SHA-256 為 `FDE5992BC219731CF5CC12C7EDCCF32FDE211C67A5857A8C44D4F1ABD2E0131F`。腳本未含 `new_f12clockauthority`、`F12Clock` 或 `ClockAnchor` 寫入路徑。
+- Windows Time 與 Hyper-V Time Synchronization 服務運作，不能證明獨立 D365 錨點／高水位來源已受控或同輪更新。
+- 遠端工作階段已釋放，未登入 SQL，未改排程、服務或 D365。詳細回執為 `wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md`。apply 仍關閉，外部雙模型審查因額度不足未完成。

@@ -61,3 +61,19 @@ L2／L3 的實機端到端、M2 原始資料歷史覆蓋、有效管理員指派
 ## 2026-12-12 共同啟動器離線案例複跑
 
 2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 21:35 Asia/Taipei (UTC+08:00)｜同一整合 SHA 的 M6 第一輪離線模擬補驗
+
+Git SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2` 上，M2–M5 15 個篩選組 196／196 通過後，再追加 G5-1 二十教會併發與課程壓力案例 5／5。各項失敗 0、略過 0。G5-1 分項如下。
+
+- g5-1-course-stress：1/1，失敗 0、略過 0。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-same-sha-20261215-2135\g5-1-course-stress\tests_net10.0_20261215213335.trx`，SHA-256 `0B0A5CA9560198AA224D8514C513EE1829946D97394CB46B2F90927A3EC429FD`。
+- g5-1-twenty-churches：4/4，失敗 0、略過 0。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-same-sha-20261215-2135\g5-1-twenty-churches\tests_net10.0_20261215213342.trx`，SHA-256 `26F5FF04A2C017B7FC603B789D374559FE64F2E02ECCBC0194201232F469FBAE`。
+
+M2–M5 彙總 JSON `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m2-m5-same-sha-20261215-2127\summary.json`，SHA-256 `4D58475B2D2A5BB2F894C5E128DB5044A7496CC60186396BDC1E12BC3FE1A5EC`。M6 壓力彙總 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-same-sha-20261215-2135\summary.json`，SHA-256 `0F2EF12883CC7CDEB78A22B2E8323D99E7DA6B677C68A5139C8B4E4B8F3A5CB2`。三席課程案例已包含在 M3 的 196 個測項內，因此兩份回執共 201 次執行，扣除重複案例後為 200 個不同測項，全部通過。
+
+M6 的 goodshepherd20 結構依賴使用 2026-12-15 18:51 的既有唯讀 Published export，路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\d365\snapshots\goodshepherd20\20261215-104959-0080109-6b06a24e341a4d1ba772455bef751ea1\metadata.json`，SHA-256 `0D720D679FAF98CF9EEA114E6664F6F98B36A1F77D08AB072F0A38EB72F9C705`。這是既有結構回讀，不是本 SHA 的測試站部署或本次 LiveGS2 回執。
+
+本次完成 M6 可離線模擬部分。測試站部署後的同輪實際清理、T01/L2/L3、D365 活動讀回與 F12 首次註冊六項實機證據尚未完成，不能因此標第一輪結案。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-15 21:48 Asia/Taipei (UTC+08:00)｜在 M2–M5 同 SHA 離線回執及線 A 的 M5 同 SHA 回執到位後，於整合 SHA `8dbba57a30093bdb207d9d4613922d611b0b09b2` 再跑 G5-1 模擬。共同安全入口 `Invoke-Gs2ProjectTest.ps1` 排除所有實機分類，課程競爭 1／1、二十教會併發與隔離 4／4，失敗 0、略過 0。此輪是離線重複確認，未連 D365、LINE、銀行或測試站。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-after-same-sha-reports-20261215\g5-1-course\tests_net10.0_20261215214821.trx` SHA-256 `7CE0D0559FD01F63C9B1EFE7EA0003EB0CCFEB9BAF19A33D3557E7A35D15167C`；TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-after-same-sha-reports-20261215\g5-1-twenty-churches\tests_net10.0_20261215214829.trx` SHA-256 `9934DAF0D991EE76986A0CE32AA7CFB8112642FF326A0E2348070E2BE7862120`。摘要 JSON `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\lane-c-m6-after-same-sha-reports-20261215\summary.json` SHA-256 `234BEBCC74D1C9425B056432393E94D2D239DE859BC5A5C8483EB0009D58CD5A`。本結果只補強同版模擬，測試站同輪清理、T01／L2／L3、F12 首次註冊六項證據仍未完成。
