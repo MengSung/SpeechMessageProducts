@@ -19,3 +19,5 @@
 2026-12-15 23:24 Asia/Taipei (UTC+08:00)｜整合端已快轉並推送線 C 重基提交，遠端／共享樹／線 C HEAD 均為 260bf04b7e9d9b8181d7828bb95110bd71591365。以共用安全入口在該 SHA 補跑 M2–M5 離線專項 196／196 通過、0 失敗／略過，分包 M2 16、M3 59、M4 3、M5 118。M6 G5-1 二十教會 4／4 為初步同 SHA 結果；因 A/B owner 報告尚未先更新，本次 M6 次序未完全符合核定，待 owner 報告補回後再重跑。回執 wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md，TRX／summary 絕對路徑與 SHA 列於該報告。鎖釋放命令被 Codex 執行政策拒絕，已在需要你協助.md 列「要你做」。F12 父 Action 未註冊，獨立錨點與六項實機證據未齊，12/16 21:00 檢查點有風險，條件式預估 12/17 18:00。第一輪仍進行中，外部雙模型審查未完成。
 
 2026-12-15 23:29 Asia/Taipei (UTC+08:00)｜完成同 SHA 合併報告後，線 C 再跑 M6 G5-1 TwentyChurchesConcurrentTests 4／4，0 失敗／略過；摘要與完整絕對路徑見 wp-reports/GS2-C-第一輪最新整合SHA模擬複驗-20261215.md、wp-reports/GS2-M6-彩排報告.md。M2–M5 15 組 196／196 同 SHA 離線測試均通過。M3／M4／M5 owner 報告已透過需要你協助.md 通知 A、B 待補，不擅改他線檔案。F12 父 Action 未註冊／未啟用，獨立錨點、可信 CLI 與六項實機證據不足，apply 維持關閉。
+
+2026-12-15 23:38 Asia/Taipei (UTC+08:00)｜F12 外掛 Release 簽署包以既有金鑰建置及 Strong Name／PluginPackaging 驗證通過；Deployment F12Parent 95 通過、14 略過（未計通過），Platform F12 301／301 通過，完整路徑與 SHA 見 wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md。這些是離線前置，不是 D365 註冊證據。獨立錨點來源、可信 evidence collector、受控 register／verify／rollback CLI 與六項實機證據仍未齊，父 Action apply 保持關閉。

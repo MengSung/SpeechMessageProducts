@@ -40,3 +40,13 @@
 ## 2026-12-15 22:00 Asia/Taipei (UTC+08:00)｜D365APP01 時鐘錨點維護來源唯讀核對
 
 以已驗 WinRM 連線檢查遠端主機名稱為 `D365APP01`。排程／服務名稱未發現 F12 或 clock-anchor 維護者。找到的 `D365-9.1 Service Health Startup` 與 `D365-9.1 Service Health Watchdog` 都執行 `ensure_d365app01_services.ps1`，檔案 SHA-256 `FDE5992BC219731CF5CC12C7EDCCF32FDE211C67A5857A8C44D4F1ABD2E0131F`，未包含 `new_f12clockauthority`、`F12Clock` 或 `ClockAnchor` 維護路徑。Windows Time 與 Hyper-V Time Synchronization 服務為 Running，但本機時間同步狀態不構成已提交到 D365 的獨立 F12 錨點或高水位來源。遠端工作階段於 `finally` 移除；未登入 SQL，未改服務、排程、檔案或 D365。此查核進一步確認獨立錨點 writer／權責與同輪讀回仍缺，F12 apply 保持關閉。
+
+## 2026-12-15 23:37 Asia/Taipei (UTC+08:00)｜F12 簽署包及最新 SHA 離線驗證
+
+以既有 SPEECHMESSAGE_PLUGIN_KEYFILE 完成 F12 專案 Release 簽署與 ILRepack。金鑰檔 SHA-256 $keyHash，未讀取或記錄私鑰內容。合併成品絕對路徑 $dll，SHA-256 $dllHash，PublicKeyToken EB830E9196EC76D5。Windows Strong Name 工具 sn.exe -vf 回報有效；PluginPackaging 離線 PE 檢查 ok=true，strongName、	argetFramework、llowedReferences、
+oNetStandardFacade、
+oDrawing、ssemblyIdentity、12Plugin、size 均 true。此只證明簽署包形狀與簽章有效，不證明 D365 已註冊。
+
+同 SHA 260bf04b7e9d9b8181d7828bb95110bd71591365 以共用安全入口執行 Deployment F12Parent 定向測試 95 通過、0 失敗、14 略過；TRX $deployTrx，SHA-256 $deployHash。14 略過保持未執行，不計通過。Platform F12 定向測試 301／301 通過、0 失敗／略過；TRX $platTrx，SHA-256 $platHash。兩組均為 Release 離線合成測試。
+
+尚缺父 Action 可信 runtime evidence collector、獨立時鐘錨點 writer／高水位權威來源及受控 register／verify／rollback CLI；六項首次註冊實機證據與回滾零殘留讀回未完成。apply 維持關閉，沒有 D365 寫入。12/16 21:00 檢查點仍有風險，條件式預估 12/17 18:00，需先取得維運錨點服務權責與同輪讀回。
