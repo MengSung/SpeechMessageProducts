@@ -33,3 +33,9 @@ M3／M4（線 B）及 M5（線 A）分段與 CR-A-012 基準已通知。A 的候
 ## 全套部署測試最終複驗（取代先前初跑結果）
 
 2026-12-16 01:56 Asia/Taipei (UTC+08:00)｜修正測試中系統 createdon/modifiedon 可保留 Local Kind 的斷言後，Deployment.Tests 全部離線安全篩選 Release 為 4,484 通過、52 略過、0 失敗。先前初跑因錯把稽核時間種類當成錨點 UTC 條件而有 1 項測試失敗，不作最終結果；最新全套複驗取代該初跑數字。TRX 完整路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\deployment-tests-f12-clock-final-20261216-0205\tests_net10.0_20261216015628.trx`，SHA-256 `E78B8BBE02E286EC63FC3739593809C2224B5DC440D154075EAEAB01E916B522`。
+
+## F12 首註冊證據閘門略過明細
+
+2026-12-16 02:19 Asia/Taipei (UTC+08:00)｜重新解析 Deployment.Tests 最終 TRX。全套共有 52 項 NotExecuted；其中 F12Parent 相關 14 項均為明確證據缺少而略過，沒有列為通過：13 項因未提供 `GS2_CX034_OPTIONS_EVIDENCE` 的精確 V2 能力證據，另 1 項因未提供 CX-034 歷史 D365 9.1 能力證據。執行環境這兩個變數均未設定。TRX `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\deployment-tests-f12-clock-final-20261216-0205\tests_net10.0_20261216015628.trx`，SHA-256 `E78B8BBE02E286EC63FC3739593809C2224B5DC440D154075EAEAB01E916B522`。
+
+此項解析只證實測試被證據閘門略過，不能證明父 Action 部署、交易回滾、權限或六項首次註冊實機證據通過。本次未連線或寫入 D365，沒有嘗試以新設變數或離線替身填補證據。
