@@ -22,7 +22,7 @@
   "parent": null,
   "relatedFiles": [],
   "currentPhase": "implementation",
-  "nextAction": "D365APP01 WinRM 已恢復，但 CRM WSDL 仍逾時；依既有設定更新命令遭執行政策拒絕，PaymentProfileId 未寫入。先續做 F12 CLI 證據路由離線盤點並搜尋已核准測試站設定部署入口；在 profile 與服務恢復前不跑付款 LiveGS2。",
-  "notes": "F12 最小角色與 CallerId 實機 allow/deny 已完成；F12 signed DLL 離線驗證有效，父 Action 尚未註冊／啟用，受控 CLI、六項實機證據與回滾讀回未完成。G4-2：WinRM 14:40 後已可建立並確認 D365APP01 開機時間 14:23:39；IIS 與 AppPool Started，但 CRM Async／Monitoring／Sandbox 停止、WSDL 仍逾時。GoodShepherd2Test 設定缺 PaymentProfileId；設定寫入指令被執行政策拒絕，設定未變、未產生 GUID、未呼叫銀行。外部雙模型審查因供應商額度不足未完成。",
+  "nextAction": "F12 runtime authority 7/7、Deployment F12Parent 95 通過／14 略過。接續設計可信 D365 證據收集器與受控 CLI 的 fail-closed 邊界；CLI 未驗證前父 Action 維持未註冊／未啟用。G4-2 設定寫入仍受執行政策拒絕、WSDL 逾時；整合快轉命令亦受政策拒絕。",
+  "notes": "F12 最小角色與 CallerId 實機 allow/deny 已完成；F12 signed DLL 離線驗證有效，父 Action 尚未註冊／啟用，受控 CLI、六項實機證據與回滾讀回未完成。G4-2：WinRM 14:40 後已可建立並確認 D365APP01 開機時間 14:23:39；IIS 與 AppPool Started，但 CRM Async／Monitoring／Sandbox 停止、WSDL 仍逾時。GoodShepherd2Test 設定缺 PaymentProfileId；設定寫入指令被執行政策拒絕，設定未變、未產生 GUID、未呼叫銀行。外部雙模型審查因供應商額度不足未完成。 最新：整合工作樹原為乾淨 12524a633，本線 d3208fe3a 為快轉後代；合併／推送命令遭執行政策拒絕，命令未開始、鎖未建立、遠端未變。舊線 C 152 筆仍為 111 等效、41 唯一，預演 18 衝突。 F12 離線複驗 2026-12-15：Platform Plugins F12DataverseRuntimeAuthority 7/7；Deployment F12Parent 95 通過、14 略過、0 失敗。TRX 與 SHA 見主回執。新增 CLI 證據來源盤點 .trellis/tasks/12-15-gs2-lane-c-f12-runtime-authority/research/f12-parent-registration-cli-source-map.md，SHA-256 5CD2B44515B2AB51BE08B83B04EC404CF61B86B5308F3CEEDA6E79151B682126.",
   "meta": {}
 }

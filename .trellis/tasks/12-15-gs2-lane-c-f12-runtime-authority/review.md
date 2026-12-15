@@ -32,3 +32,16 @@
 - CRM Async、Monitoring、Sandbox 仍停止，Unzip 已運作。Organization.svc WSDL 與測試站就緒端點均逾時。
 - 測試站設定仍缺 PaymentProfileId。設定更新命令在執行前遭執行政策拒絕，因此未產生 GUID、未修改設定；本輪沒有銀行或 SQL 操作。
 - F12 狀態不變。已簽署外掛僅完成離線驗證，父 Action 仍未註冊、未啟用。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-15 15:07:56 Asia/Taipei (UTC+08:00)｜整合命令政策拒絕
+
+- 線 C 狀態回執提交 $commit 已保全在本機分支。共享整合工作樹當時乾淨，HEAD $head，且該提交是快轉後代。
+- 建鎖、快轉合併與推送的整體命令遭執行政策拒絕，命令未開始。共享樹與遠端均未改變，沒有鎖建立，也未改用其他途徑。
+- 舊線 C 分支的 41 筆唯一 patch 與 18 個衝突仍未處理。後續先做 F12 離線工作；外部雙模型審查仍未完成。
+
+## 2026-12-15 15:11:03 Asia/Taipei (UTC+08:00)｜F12 離線定向測試
+
+- 透過 Invoke-Gs2ProjectTest.ps1 執行 Platform Plugins 的 F12DataverseRuntimeAuthority，Release 7／7 通過，0 略過；TRX SHA-256 C34B0587C54386E4A1A6B4BF0E156518F23572D84306DC3B98FB5AE81EED3123。
+- 同入口執行 Deployment.Tests F12Parent，95 通過、14 略過、0 失敗；TRX SHA-256 51F7602D1C04B6A7640E6D3CA20EACDFCDBE91E2DBC65D2D3CC08DF8D8A8A0EC。略過不算通過，未連 D365。
+- ToolUtility/Channels/ChannelCredentialExecutor.cs(30,78) 出現 CS8632 警告，該檔未修改。
+- 父 Action 仍未註冊／未啟用。Deployment CLI 尚未具可信證據收集及受控註冊路由；六項實機證據與回滾讀回仍未完成。外部雙模型審查因供應商額度不足未完成。
