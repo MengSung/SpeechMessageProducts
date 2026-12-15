@@ -17,7 +17,7 @@
 - Release Web.Tests 建置 0 警告／0 錯誤，文件說明守門 3,586／0；ListTests 列出唯一 WP=M5 LiveGS2 案例，尚未執行寫入。
 - 外部雙模型審查因供應商額度不足未完成，依指示不呼叫或重試。
 
-2026-12-16 02:40 Asia/Taipei (UTC+08:00)｜最新本地驗證
+2026-12-16 02:37 Asia/Taipei (UTC+08:00)｜最新本地驗證
 
 - M5 精確清理修正已於 `e528ca2ddc853bf77b6be9a3b44aba6ca61b525c` 推送線 A 遠端；測試 Web 狀態案例 2／2 通過。
 - F4 九值生命週期現行基線測試 30／30、ScheduledJobScopeValidator 49／49 通過。
