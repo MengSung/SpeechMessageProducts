@@ -2,7 +2,7 @@
 檔案整體說明
 
 目的與定位：提供好牧人 2.0 各線共用的專案層 VSTest 啟動入口，避免命令列誤用 TestCategory、漏排實機分類或用 OR、runsettings 擴張選取。
-主要功能與流程：只接受本工作樹內的 csproj 和固定參數，依 02 §4 建立完整 Category 排除式，另排除通用 Live；定向時再以 AND 接單一測試名稱片段。LiveGS2 另要求明示旗標、goodshepherd20 和單一工作包，並僅把該工作包寫入子程序 GS2_D365_READBACK；離線執行會清除此變數。實機執行先獨占 lanes/gs2 協作鎖並拒絕舊鎖衝突，列舉與離線免鎖。子程序退出後只移除本次識別相符的鎖。
+主要功能與流程：只接受本工作樹內的 csproj 和固定參數，依 02 §4 建立完整 Category 排除式，另排除通用 Live；定向時再以 AND 接單一測試名稱片段。LiveGS2 另要求明示旗標、goodshepherd20 和單一工作包，並僅把該工作包寫入子程序 GS2_D365_READBACK；離線執行會清除此變數。所有模式在啟動程序及取得鎖前，先檢查索引、工作檔衝突標記與兩層 Git 差異。實機執行先獨占 lanes/gs2 協作鎖並拒絕舊鎖衝突，列舉與離線免鎖。子程序退出後只移除本次識別相符的鎖。
 使用邊界與維護：專案、分類與組織均先驗證，直接以 ArgumentList 傳給 dotnet，不解析任意 Shell 片段或轉送 MSBuild／VSTest 覆寫。停用 MSBuild 回應檔，子程序移除繼承的篩選及 runsettings 覆寫；保留同一工作樹與本輪測試組態。
 生命週期與失敗處理：每次只擁有一個同步等待的測試子程序，不保存與分享任何測試識別、憑證或程序。中止時終止仍活躍的子程序樹、等待結束並釋放 handle；保留測試 exit code，無效參數先拒絕。
 驗證：用啟動測試拒絕錯欄名、覆寫、正向實機篩選與錯組織；以僅列舉的真專案檢查合法定向及明示 LiveGS2 工作包，再以離線測試執行確認實際結果。
@@ -57,6 +57,14 @@ if ($Live) {
     $conditions += $offlineCategories | ForEach-Object { "Category!=$_" }
 }
 $filter = $conditions -join '&'
+
+Push-Location -LiteralPath $repoRoot
+try {
+    & python (Join-Path $PSScriptRoot 'check_conflict_markers.py')
+    if ($LASTEXITCODE -ne 0) { throw 'GS2TEST005: Repository conflict or diff check failed.' }
+} finally {
+    Pop-Location
+}
 
 $dotnet = Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $start = [Diagnostics.ProcessStartInfo]::new($dotnet.Source)

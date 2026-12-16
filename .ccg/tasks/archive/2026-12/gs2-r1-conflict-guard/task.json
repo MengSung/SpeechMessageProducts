@@ -1,0 +1,12 @@
+{
+  "id": "gs2-r1-conflict-guard",
+  "title": "結案整合衝突標記守門",
+  "status": "completed",
+  "complexity": "M",
+  "risk": "medium",
+  "domain": "RepoQuality",
+  "currentPhase": "completed",
+  "nextAction": "已驗證，納入線 C 結案整合",
+  "createdAt": "2026-12-16T11:57:44.198055+08:00",
+  "branch": "codex/gs2-c-conflict-guard-1216"
+}
