@@ -113,3 +113,15 @@ F12 父訊息在 goodshepherd20 的唯讀登錄核對各零筆；原案、確認
 ## 2026-12-12 共同啟動器離線案例複跑
 
 2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-16 09:22 Asia/Taipei (UTC+08:00)｜整合 SHA `4ccacc67a93df3c55a1bc7179c835c5a6c976f95` M2 定向複驗
+透過 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 串行執行 M2 對應離線組，步驟 4 啟用 1／1、步驟 8 無邀請碼同名送審 1／1、步驟 11 精確清場 14／14，合計 16／16 通過，0 失敗、0 略過。TRX 絕對路徑與 SHA-256 如下。
+
+| M2 步驟 | 結果 | 完整 TRX 路徑 | SHA-256 |
+|---|---:|---|---|
+| 4 啟用 | 1／1 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-4ccacc67-20261216\M2Step4ActivationTests\tests_net10.0_20261216092107.trx` | `80F419D51B565C06CD3D906610C0F21A31E0B13A23BF537BDFB02926E56FDEE2` |
+| 8 無邀請碼同名送審 | 1／1 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-4ccacc67-20261216\RegistrationRehearsalTests\tests_net10.0_20261216092121.trx` | `543C754872D7634207689EC94D697147EE2F34E9357A2D06DD6F46949268B69C` |
+| 11 精確清場 | 14／14 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-4ccacc67-20261216\MenuCleanupSessionTests\tests_net10.0_20261216092114.trx` | `EA2114A8A1A2182B3F63E322A5FF88C6B40E6799B424F90BC631EFAC2375833E` |
+
+本次為整合 SHA 上的離線合成測試，未連 D365、LINE 或銀行。原報告中手機與正式同輪權威／基線缺件仍照第二輪清冊，不因本次定向通過而改判。

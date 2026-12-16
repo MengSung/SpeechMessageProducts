@@ -79,3 +79,11 @@ goodshepherd20 Deployment CLI `verify`：phase 10、phase 12-platform、phase 13
 
 2026-12-16 09:12 Asia/Taipei (UTC+08:00)｜線 A 最新結案 owner 提交續整合
 線 A 後續 owner 分支又推送 3 個提交，最新 SHA `440186001849970a45f8edf76cd10f1feba6f421`。確認其為整合 SHA `520f20402e8c23a81a2457548c52ab54d8bc940f` 的直接後代，已在共享整合樹依 `--ff-only` 快轉並推送；共享 HEAD 與遠端讀回均為 `440186001849970a45f8edf76cd10f1feba6f421`，共享樹乾淨。線 C 原候選以 520f204 為基底有 61 個提交，預演無衝突；正重基至最新整合 SHA 後再次執行必要守門。結案鎖依裁示持續保留。
+
+
+2026-12-16 09:22 Asia/Taipei (UTC+08:00)｜M2 新整合 SHA 離線定向複驗
+在 `4ccacc67a93df3c55a1bc7179c835c5a6c976f95` 以共同安全啟動器完成 M2 步驟 4 啟用 1／1、步驟 8 無邀請碼同名送審 1／1、步驟 11 精確清場 14／14，合計 16／16 通過，0 失敗／略過。完整 TRX 與 SHA-256 已附於 `wp-reports/GS2-M2-彩排報告.md`。M2 正式同輪實機／手機事項仍未做；本次離線結果不取代之。已依彩排進度表新頁交辦通知線 A。M6 尚未於此 SHA 執行，待線 B M3／M4 owner 報告整合後按序重跑。
+
+
+2026-12-16 09:22 Asia/Taipei (UTC+08:00)｜線 C 最新候選守門
+最新線 C HEAD `4ccacc67a93df3c55a1bc7179c835c5a6c976f95`，base 整合 SHA `440186001849970a45f8edf76cd10f1feba6f421`。最新候選透過共同安全啟動器完整串行執行 27 個測試專案，32 份 TRX 合計 17,724 通過、0 失敗、52 未執行（F12 歷史證據閘門，未計通過），完整索引 `wp-reports/GS2-C-結案整合與全方案守門-20261216.md` 引用的絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\gs2-r1-integration-4ccacc67-20261216\final-summary.json`，SHA-256 `b9f117b6e92efa791711ba247c465747d84d940570993560d472a85facf01af4`。M2 步驟 4／8／11 同 SHA 離線 16／16，完整路徑與 TRX SHA 在 `wp-reports/GS2-M2-彩排報告.md`。線 B M3／M4 owner 同 SHA 報告尚未到齊，M6 待其提交後依序重跑；F12 父 Action 未註冊／啟用與六項現場證據未完成，第一輪仍進行中。外部雙模型審查因供應商額度不足未完成。
