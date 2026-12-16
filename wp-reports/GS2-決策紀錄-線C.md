@@ -92,3 +92,5 @@
 2026-12-12 15:38 Asia/Taipei (UTC+08:00)｜CR-B-010 清冊已加至共用 add-only 路由，使用 14:53 Published 快照作離線預檢 2／2、0 pending key，定向安全測試 28／28 通過。此不代表 Published 讀回；ProgramData 操作鎖在目前命令政策下無法建立，未 fresh export／apply。CR-B-009 新 Lookup Audit 缺口仍保留，先續不依賴該缺口的清冊。外部雙模型審查因供應商額度不足未完成。
 
 2026-12-12 16:05 Asia/Taipei (UTC+08:00)｜查核 CR-B-009／CR-B-014 Lookup Audit 路徑。CreateOneToManyRequest 建立 Lookup 時已送 Audit=true，D365 Published readback 仍為 false；官方 SDK 以 UpdateAttributeRequest 變更現存欄位稽核。沒有符合禁止 Update 的補正方法，相關 scope 保留前置阻擋，其餘清冊繼續。外部雙模型審查因供應商額度不足未完成。
+
+2026-12-16 12:02 Asia/Taipei (UTC+08:00)｜使用者核定 F12 父 Action V2 首次註冊移第二輪維運交件 R2-C-033。保留第一輪 CR-A-023、exec／op／deny 角色及離線回執，停止 F12 開發，未註冊、apply 關閉。獨立時鐘、身分、高水位、collector、受控 CLI、六項現場證據及回滾零殘留依 R2-C-033 辦理。
