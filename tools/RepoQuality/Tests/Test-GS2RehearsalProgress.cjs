@@ -47,16 +47,19 @@ test('彩排資料包含 M2–M6 唯一列且摘要欄位完整', () => {
     }
   }
   assert.equal(data.rehearsals.find(item => item.id === 'M5').result, '待判定');
+  const m3 = data.rehearsals.find(item => item.id === 'M3');
+  assert.equal(m3.steps.find(step => step.step === '1a').status, 'LiveGS2 已做');
+  assert.match(m3.currentProgress, /g280.*關閉寫入窗口/);
   assert.equal(data.rehearsals.find(item => item.id === 'M6').steps.find(step => step.step === '6').mode, '未分類（腳本原文未標註【模擬】或【手機】）');
 });
 
 test('一眼總覽的場次與橫條數字由步驟狀態自動計算', () => {
   const overview = data.overview(data.rehearsals);
-  assert.equal(overview.completed, 2);
-  assert.equal(overview.inProgress, 2);
+  assert.equal(overview.completed, 3);
+  assert.equal(overview.inProgress, 1);
   assert.equal(overview.notStarted, 1);
   assert.equal(overview.total['第二輪（手機）'], 16);
-  assert.equal(overview.total['進行中'], 1);
+  assert.equal(overview.total['進行中'], 0);
   assert.equal(overview.total['電腦模擬已做'] + overview.total['實機已做'] + overview.total['進行中'] + overview.total['尚未執行'] + overview.total['第二輪（手機）'], 47);
   for (const item of data.rehearsals) assert.ok(item.currentProgress && item.currentProgress.includes('更新：'));
   assert.match(overviewPath, /實作進度/);
