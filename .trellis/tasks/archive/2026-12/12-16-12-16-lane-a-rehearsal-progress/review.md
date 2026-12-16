@@ -16,3 +16,7 @@
 ## 待辦
 
 提交並推送 owner 分支，讀回遠端 SHA 後通知線 C 依 02 §5.2 整合。外部雙模型審查仍未完成。
+
+## 2026-12-16 09:42 Asia/Taipei (UTC+08:00) 重基與推送回執
+
+線 A 彩排進度提交已重基於整合 SHA fcea9ddffb3ddfa3399504faf186c3b454fd8375。重基後 owner 分支提交為 0c40f66d9251f1905b5ef031e61e990143997990，已推送並 fetch 確認與 origin/codex/gs2-a-annual-1214 相同；工作樹乾淨。重基後 Test-ProgressPage.cjs 37／37 通過，check_file_documentation.py 全倉 3,590 檔、0 失敗，git diff --check 通過。此為本機驗證，外部雙模型審查仍未完成。
