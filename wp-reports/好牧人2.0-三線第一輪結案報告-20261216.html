@@ -1,0 +1,1673 @@
+<!doctype html>
+<!-- 檔案整體說明
+目的與定位：好牧人 2.0 三線第一輪結案報告的離線閱讀與列印版本，供決策及第二輪交接，不代表產品驗收或上線核准。
+主要功能與流程：依原工作包及待補編號列示成果、限制與驗收條件，頁內目錄導向同一份文件的章節。
+使用邊界與維護：截至文件載明時間的靜態摘要，不自動更新、不讀取使用者資料或連線外部系統；顯示異常可改用同版 Word，異動須核對兩版逐列一致。
+-->
+<html lang="zh-Hant-TW"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>好牧人 2.0 三線第一輪結案報告</title><style>/* 檔案整體說明：本樣式用於結案報告離線閱讀，依目錄、標題、資料表與原始編號排列章節。主要功能與流程為寬版導覽與窄版逐列顯示；使用邊界與維護僅限本報告，不載入遠端字型或儲存資料，列印前應確認各欄完整。 */
+*{box-sizing:border-box}html{scroll-padding:1rem}body{margin:0;background:#f3f6f6;color:#1d303b;font:17px/1.85 "Microsoft JhengHei","PingFang TC",sans-serif}
+.wrap{max-width:1350px;margin:auto;display:grid;grid-template-columns:260px minmax(0,1fr);gap:32px;padding:0 28px 48px}
+a{color:#075c68;text-underline-offset:4px}a:hover,a:focus-visible{color:#7a4512;background:#faebcb}
+aside{position:sticky;top:0;overflow:auto;max-height:100vh;padding:34px 14px 48px 0;font-size:14px;scrollbar-width:thin}
+aside strong,aside span,aside small,aside a{display:block}aside strong{font-size:24px;color:#163e50}aside span{color:#506571}
+aside small{font-weight:bold;margin:20px 0 6px;border-top:1px solid #c2d4d8;padding-top:10px;letter-spacing:.04em;color:#526672;font-size:13px}
+aside a{text-decoration:none;padding:5px 8px 5px 2px;line-height:1.55}
+main{min-width:0}section{background:white;padding:clamp(18px,4.3vw,60px);border:1px solid #dfe6e6;margin-top:32px;overflow-wrap:anywhere}
+section:target{border-color:#7aacae}#summary{border-top:7px solid #12675f}
+h1,h2,h3{margin:0 0 18px;line-height:1.4;text-wrap:balance;color:#173748}
+h1{font-size:clamp(27px,3vw,40px)}h2{font-size:clamp(23px,2.5vw,30px)}h3{font-size:21px;color:#105c5a;margin:28px 0 10px}
+p{margin:10px 0 16px}#summary .p:first-of-type,#summary p:nth-child(3){font-size:20px;font-weight:600}
+.n{font-size:14px;color:#4d6470;line-height:1.7}.quick{display:flex;gap:6px 18px;flex-wrap:wrap;margin-top:22px;font-size:.92em}
+table{width:100%;table-layout:fixed;border-collapse:collapse;margin:18px 0;font-size:16px;line-height:1.65;font-variant-numeric:tabular-nums}
+th,td{padding:13px 14px;border:1px solid #d5e0e2;text-align:left;vertical-align:top;overflow-wrap:anywhere}thead th{background:#214655;color:white}tbody th{color:#134e54}
+tbody tr:nth-child(even){background:#f0f6f7}tbody tr:target{background:#fff1cd}.cats tr:last-child,.num tr:has(+tr:last-child):not(#summary tr,#basis tr){font-weight:bold}
+.cats :is(th,td):not(:first-child),.num :is(th,td):not(:first-child),#summary .num :is(th,td):nth-child(2){text-align:right}#summary .num :is(th,td):nth-child(3){text-align:left}
+.up,.skip{background:#18485a;color:white;position:fixed;right:14px;bottom:12px;padding:6px 14px;text-decoration:none;font-size:14px}.skip{top:-80px;bottom:auto}.skip:focus{top:0}
+@media(max-width:1050px){.wrap{grid-template-columns:1fr;max-width:945px;padding:0 15px 60px}aside{display:none}section{margin-top:18px}.up{bottom:6px}}
+@media(max-width:730px){body{font-size:16px}.wrap{padding:0 8px 55px}#summary p:nth-child(3){font-size:18px}table{font-size:15px}th,td{padding:7px 4px}.plain,.pack,.appendix,#summary .num,.plain tbody,.pack tbody,.appendix tbody,#summary .num tbody{display:block}
+:is(.plain,.pack,.appendix,#summary .num) :is(colgroup,thead){display:none}
+:is(.plain,.pack,.appendix,#summary .num) tr{display:block;border:1px solid #c8d7dc;margin:12px 0}
+:is(.plain,.pack,.appendix,#summary .num) :is(td,th){display:block;text-align:left!important;border:0;padding:8px 12px}
+:is(.plain,.pack,.appendix,#summary .num) th{background:#e2efef}
+:is(.plain,.pack,.appendix,#summary .num) td:before{content:attr(data-label);display:block;font-size:13px;font-weight:bold;color:#12615a}
+.cats,.num{font-size:13px}.num td,.num th,.cats td,.cats th{padding:5px 2px}#summary .num{font-size:15px}}
+@page{size:A4;margin:15mm}
+@media print{body{background:white;color:black;font-size:11pt;line-height:1.45}aside,.up,.skip,.quick{display:none}.wrap{display:block;padding:0}section{break-before:page;margin:0;border:0!important;padding:0}section:first-child{break-before:auto}h1{font-size:20pt}h2{font-size:16pt}h3{font-size:12pt;margin-top:11pt}h1,h2,h3,p{margin-bottom:6pt;break-after:avoid}.n{font-size:9.5pt}table{font-size:9.8pt;line-height:1.45;margin:8pt 0}th,td{padding:4.5pt 5pt}tr{break-inside:avoid}thead{display:table-header-group}thead th{color:black;background:#e4ecef}#summary p:nth-child(3){font-size:12pt}}
+</style></head><body>
+<a class="skip" href="#summary">跳至結案摘要</a><div class="wrap"><aside><strong>好牧人 2.0</strong><span>第一輪結案　2026.12.16</span><nav aria-label="章節目錄">
+<small>閱讀導覽</small>
+<a href="#summary">決策摘要</a>
+<small>結案範圍</small>
+<a href="#basis">01　第一輪的範圍與判定依據</a>
+<small>34 個工作包</small>
+<a href="#g1a">02　開通教會：從申請到啟用</a>
+<a href="#g1b">03　會友加入、設定與公告</a>
+<a href="#g2">04　教會一週：出席、關懷、課程與奉獻</a>
+<a href="#g3">05　教會一個月：行事曆、場地與人力</a>
+<a href="#g4">06　營運帳務：月結、試用、額度與發票</a>
+<a href="#g5">07　試營運準備與正式切換界線</a>
+<small>五場彩排</small>
+<a href="#m25">08　四場業務彩排：同版模擬與原場實機</a>
+<a href="#m6">09　M6 試營運演練：仍待判定</a>
+<small>驗收與決策</small>
+<a href="#quality">10　建置與測試：可重現的證據範圍</a>
+<a href="#risk">11　放行前必須處理的風險</a>
+<a href="#decide">12　第二輪的決策與交接順序</a>
+<small>第二輪交接</small>
+<a href="#mix">13　第二輪清單：110 筆登記，109 筆未結</a>
+<small>附錄 A　38 筆</small>
+<a href="#appA1">A1　開通與管理員</a>
+<a href="#appA2">A2　交接與付款</a>
+<a href="#appA3">A3　課程、奉獻與差勤</a>
+<a href="#appA4">A4　場地、帳務與試用</a>
+<a href="#appA5">A5　轉正式與環境</a>
+<a href="#appA6">A6　跨模組交易與隔離</a>
+<small>附錄 B　39 筆</small>
+<a href="#appB1">B1　宮格、設定與註冊</a>
+<a href="#appB2">B2　審核、交接與公告</a>
+<a href="#appB3">B3　出席、關懷與祝福</a>
+<a href="#appB4">B4　行事曆、排班與發票</a>
+<a href="#appB5">B5　手冊與試營運</a>
+<small>附錄 C　33 筆</small>
+<a href="#appC1">C1　資料結構、匯入與審查</a>
+<a href="#appC2">C2　測試站權限與備份</a>
+<a href="#appC3">C3　手機、基準與核定</a>
+<a href="#appC4">C4　監控、事件及壓力</a>
+<a href="#appC5">C5　帳務與受控交易</a>
+<small>查核依據</small>
+<a href="#terms">D　跨線術語與驗收紀錄</a>
+<a href="#sources">E　證據索引與複核方法</a>
+</nav></aside><main>
+<section id="summary"><h1>好牧人 2.0 三線第一輪結案報告</h1>
+<p class="n">2026 年 12 月 16 日　　結案紀錄截至 12:44，臺北時間（UTC+08:00）</p>
+<p class="p">第一輪工程整合已結案。三條工作線已合併 34 個工作包，並完成五場模擬彩排。五場都還在等使用者判定，尚未完成產品驗收，也沒有取得正式上線核准。</p>
+<h3 class="h">本輪交付了什麼</h3>
+<div class="scroll"><table class="num" aria-label="好牧人 2.0 三線第一輪結案報告"><colgroup><col style="width:31%"><col style="width:12%"><col style="width:57%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="第一輪狀態">第一輪狀態</th>
+<th scope="col" data-label="包數">包數</th>
+<th scope="col" data-label="這項結果能證明什麼">這項結果能證明什麼</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="第一輪狀態">已接 D365，實機待補</th>
+<td data-label="包數">27</td>
+<td data-label="這項結果能證明什麼">已接上測試資料端。仍須補足手機、跨模組交易、外部服務或維運證據。</td>
+</tr>
+<tr>
+<th scope="row" data-label="第一輪狀態">測試環境實機完成</th>
+<td data-label="包數">4</td>
+<td data-label="這項結果能證明什麼">接線骨架、課程報名、G3 結構、G5 結構重播達成本包的測試環境標準。</td>
+</tr>
+<tr>
+<th scope="row" data-label="第一輪狀態">自動測試完成</th>
+<td data-label="包數">2</td>
+<td data-label="這項結果能證明什麼">手冊、壓力測試達成本輪自動檢查要求。操作核可與現場負載仍待驗證。</td>
+</tr>
+<tr>
+<th scope="row" data-label="第一輪狀態">縮減範圍自動完成</th>
+<td data-label="包數">1</td>
+<td data-label="這項結果能證明什麼">轉正式僅完成準備清單。未切換組織、啟用正式服務或執行正式扣款。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">下一個決策</h3>
+<p class="p">建議先確認第二輪的排程與維運交件，不先約手機驗收。建立測試教會所需的 F12 父動作尚未註冊；兩套資料庫也缺同一輪的備份與回復驗證。缺少這些條件，無法證明從開通到清理都是同一間教會、同一筆交易。</p>
+<p class="p">三線共登記 110 筆交接事項，109 筆未結。唯一已結案的 R2-A-034 是歷史測試統計的處理原則，並非一項產品功能通過驗收。</p>
+<p class="n">依據：《GS2-第一輪結案》、補充 05 §4、§8、§10、三線狀態檔及《90 工作包清冊》§3。</p>
+<nav class="quick" aria-label="快速索引">
+<a href="#basis">結案依據</a>
+<a href="#g1a">工作包</a>
+<a href="#m25">彩排</a>
+<a href="#quality">測試</a>
+<a href="#risk">風險</a>
+<a href="#decide">決策</a>
+<a href="#mix">清單統計</a>
+<a href="#appA1">線 A</a>
+<a href="#appB1">線 B</a>
+<a href="#appC1">線 C</a>
+<a href="#sources">證據索引</a>
+</nav>
+</section>
+<section id="basis"><h2>01　第一輪的範圍與判定依據</h2>
+<p class="p">第一輪按加速規則交付可整合、可重驗的成果。需由使用者、維運或廠商配合的項目可以列入第二輪，但須逐項保留。第二輪 M6 判定後，才編製整個專案的終點回報。</p>
+<h3 class="h">三線交付與責任分布</h3>
+<div class="scroll"><table class="num" aria-label="01　第一輪的範圍與判定依據"><colgroup><col style="width:36%"><col style="width:10%"><col style="width:14%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="負責線及主要範圍">負責線及主要範圍</th>
+<th scope="col" data-label="包數">包數</th>
+<th scope="col" data-label="待補">待補</th>
+<th scope="col" data-label="實機">實機</th>
+<th scope="col" data-label="自動">自動</th>
+<th scope="col" data-label="縮減">縮減</th>
+<th scope="col" data-label="未結¹">未結¹</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="負責線及主要範圍">A　開通、交易與帳務</th>
+<td data-label="包數">14</td>
+<td data-label="待補">11</td>
+<td data-label="實機">2</td>
+<td data-label="自動">0</td>
+<td data-label="縮減">1</td>
+<td data-label="未結¹">37</td>
+</tr>
+<tr>
+<th scope="row" data-label="負責線及主要範圍">B　會員、教務與營運</th>
+<td data-label="包數">13</td>
+<td data-label="待補">12</td>
+<td data-label="實機">0</td>
+<td data-label="自動">1</td>
+<td data-label="縮減">0</td>
+<td data-label="未結¹">39</td>
+</tr>
+<tr>
+<th scope="row" data-label="負責線及主要範圍">C　資料結構與整合驗證</th>
+<td data-label="包數">7</td>
+<td data-label="待補">4</td>
+<td data-label="實機">2</td>
+<td data-label="自動">1</td>
+<td data-label="縮減">0</td>
+<td data-label="未結¹">33</td>
+</tr>
+<tr>
+<th scope="row" data-label="負責線及主要範圍">合計</th>
+<td data-label="包數">34</td>
+<td data-label="待補">27</td>
+<td data-label="實機">4</td>
+<td data-label="自動">2</td>
+<td data-label="縮減">1</td>
+<td data-label="未結¹">109</td>
+</tr>
+</tbody></table></div>
+<p class="n">¹ 最末欄按第二輪登記編號計，不是包數。「待補」均已接 D365，資料端未接為 0 包。「實機」只指本包測試環境完成。移交後 G2-2 歸 B，G4-3、G4-4 歸 A，不再重計 C 線副本。</p>
+<h3 class="h">從核定到結案</h3>
+<div class="scroll"><table class="plain" aria-label="01　第一輪的範圍與判定依據"><colgroup><col style="width:24%"><col style="width:76%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="臺北時間（2026）">臺北時間（2026）</th>
+<th scope="col" data-label="里程碑與判定依據">里程碑與判定依據</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="臺北時間（2026）">12/03　18:47</th>
+<td data-label="里程碑與判定依據">核定好牧人 2.0 實作計畫 1.0，僅允許指定測試環境。12/06 補充 05 將第一輪模擬與第二輪手機驗收分開。</td>
+</tr>
+<tr>
+<th scope="row" data-label="臺北時間（2026）">12/14　19:40</th>
+<td data-label="里程碑與判定依據">線 B 記錄 13 包階段完成，保留跨包權限、派送及手機驗收。</td>
+</tr>
+<tr>
+<th scope="row" data-label="臺北時間（2026）">12/16　08:30</th>
+<td data-label="里程碑與判定依據">線 A 將新沙箱拒絕及取消情境交給 R2-A-015、027，按裁示結案。未以缺資料為由把銀行結果判成失敗。</td>
+</tr>
+<tr>
+<th scope="row" data-label="臺北時間（2026）">12/16　12:02</th>
+<td data-label="里程碑與判定依據">依核定把 F12 父動作首次註冊移交第二輪，保留既有權限及離線證據。</td>
+</tr>
+<tr>
+<th scope="row" data-label="臺北時間（2026）">12/16　12:35–12:44</th>
+<td data-label="里程碑與判定依據">12:35 完成 M6 紀錄，12:38 彙整結案，12:43 核對遠端版本，12:44 線 C 記為階段完成。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">歷史標示如何處理</h3>
+<p class="p">工作包以接手線的結案狀態為準。清冊舊列將 G2-0、G4-0 記為實機完成，本報告保留為待補；G1-1 列已接待補，G5-1 列自動完成。彩排則依清冊的結果欄，五場均為待判定。</p>
+<p class="n">來源：計畫 00、補充 05、90，lane-A（12/16 08:30）、lane-B（12/14 19:40）、lane-C（12/16 12:44），以及三線實作進度資料。</p>
+</section>
+<section id="g1a"><h2>02　開通教會：從申請到啟用</h2>
+<p class="p">G1 共 11 包。前六包涵蓋資料基礎、申請、核驗、付款和管理員加入。分包結果來自各自的測試回合，不能合併成一次端到端實機驗收。</p>
+<div class="scroll"><table class="pack" aria-label="02　開通教會：從申請到啟用"><colgroup><col style="width:23%"><col style="width:40%"><col style="width:37%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="工作包與負責線">工作包與負責線</th>
+<th scope="col" data-label="本包已取得的證據">本包已取得的證據</th>
+<th scope="col" data-label="尚不能判定的部分">尚不能判定的部分</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-0a　A<br>接線與骨架<br>實機完成</th>
+<td data-label="本包已取得的證據">六個入口各註冊一次，盤點 17 條 LIFF 路由。站內首頁、就緒檢查均回 200，資源排空。</td>
+<td data-label="尚不能判定的部分">站內成功不代表外網可達。仍需用手機由 LINE 開啟頁面，驗證實際身分與路由。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-0b　C<br>D365 地基<br>已接待補</th>
+<td data-label="本包已取得的證據">測試組織的 43 項 SDK 讀回相符，完成 C-020 寫入與按鍵清理。</td>
+<td data-label="尚不能判定的部分">其他兩個測試組織同步、歷史發布缺檔、錯誤範圍零寫入及外審仍須追蹤。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-1　A<br>申請與資格<br>已接待補</th>
+<td data-label="本包已取得的證據">兩人並行只建立一案。系統拒絕跨人查閱和重複寫入，清理後無殘留。</td>
+<td data-label="尚不能判定的部分">同一 T00 官方帳號的回呼驗證、預設選單、五個入口及手機操作仍待查驗。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-2　A<br>審核與核驗<br>已接待補</th>
+<td data-label="本包已取得的證據">舊版請求被拒，核驗修訂維持第 1 版；測試列已清理。</td>
+<td data-label="尚不能判定的部分">須以同一案件核對審核卡、簽章、原關聯及 F12 實際交易。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-3　A<br>啟用與綁卡<br>已接待補</th>
+<td data-label="本包已取得的證據">只建立一筆付款意圖，拒絕過期更新，清理歸零。這次沒有扣款或配發。</td>
+<td data-label="尚不能判定的部分">銀行幣別證明、新沙箱拒絕及取消、兩教會配發和手機綁卡待驗。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-5　A<br>管理員加入<br>已接待補</th>
+<td data-label="本包已取得的證據">自有表重送不改版，異事件遭拒，清理 4 列。後續跨包 0／3，未發 LINE。</td>
+<td data-label="尚不能判定的部分">發碼逾時，且缺 F12 回合與 T01 加入圖。待驗首次兌換、角色與交接。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">為什麼管理員還不能直接試用</h3>
+<p class="p">申請只有一案，不表示管理權已交到正確的人。第二輪須沿同一邀請核對教會、聯絡人、有效角色及一次稽核，再以手機確認選單。若中途遺失回覆，應查回原案，不另發一份權限。</p>
+<p class="n">查證：《GS2-第一輪結案》同編號分包報告及負責線進度。G1-5 報告第 280–289 行；R2-A-001 至 016、032，R2-C-001 至 003、033。</p>
+</section>
+<section id="g1b"><h2>03　會友加入、設定與公告</h2>
+<p class="p">這五包處理管理員設定、會員資料與通知。測試重點是把「同名的不同人」與「同一人的重送」分開處理，並在權限撤回後拒絕存取。</p>
+<div class="scroll"><table class="pack" aria-label="03　會友加入、設定與公告"><colgroup><col style="width:23%"><col style="width:40%"><col style="width:37%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="工作包與負責線">工作包與負責線</th>
+<th scope="col" data-label="本包已取得的證據">本包已取得的證據</th>
+<th scope="col" data-label="尚不能判定的部分">尚不能判定的部分</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-4　B<br>租戶宮格與 QR<br>已接待補</th>
+<td data-label="本包已取得的證據">用相同四欄識別重送同一版，取得原主鍵。清除該筆後未見殘留。</td>
+<td data-label="尚不能判定的部分">需確認原站 SQL 寫權限、T01 容量、單張測試、整組換版及手機掃碼。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-6　B<br>設定與權限<br>已接待補</th>
+<td data-label="本包已取得的證據">讀回根節點、子節點及兩筆稽核；循環關係沒有寫入，清理回到基線。</td>
+<td data-label="尚不能判定的部分">標誌與角色換版、七日交接、管理員找回及一次性邀請待驗。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-7　B<br>註冊與綁定<br>已接待補</th>
+<td data-label="本包已取得的證據">兩人爭用邀請僅一人成功，失敗有紀錄。草稿與審核單雙向可查，重送不變。</td>
+<td data-label="尚不能判定的部分">須串接原 F9 審核交易、有效管理員、使用者明選與同一通道的手機選單。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-8　C<br>會友匯入<br>已接待補</th>
+<td data-label="本包已取得的證據">測試匯入 20 筆，保留兩名同名者；同批重送及清理零殘留均通過。</td>
+<td data-label="尚不能判定的部分">仍要驗 1,001 個子命令的容量、手機前台與測試通道通知。20 筆不能代表上限。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G1-9　B<br>佈告與通知<br>已接待補</th>
+<td data-label="本包已取得的證據">補驗讀到一筆指定公告，並在清理後確認為零，排除僅查空表的假象。</td>
+<td data-label="尚不能判定的部分">需核對建立者稽核、本人通知及三種卡片，補齊同一 T01 回合的六項證據。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">身分隔離如何驗收</h3>
+<p class="p">M2 先前的合成測試讓已綁甲教會的使用者帶入乙教會代碼。乙本人可讀，甲則收到 403，沒有本文、轉址或 Cookie。第二輪要在同一測試站重現，並確認乙的資料、版本與配發狀態都沒改變。</p>
+<p class="n">查證：《GS2-第一輪結案》同編號分包報告及負責線進度。M2 報告步驟 8、10；線 C 12/14 09:07 匯入紀錄；R2-B-001 至 015、017 至 019，R2-C-004 至 006。</p>
+</section>
+<section id="g2"><h2>04　教會一週：出席、關懷、課程與奉獻</h2>
+<p class="p">G2 的七包把出席紀錄接到週報與牧養工作；課程和奉獻另有金流邊界。報名成功與銀行收款成功必須分開判斷。</p>
+<div class="scroll"><table class="pack" aria-label="04　教會一週：出席、關懷、課程與奉獻"><colgroup><col style="width:23%"><col style="width:40%"><col style="width:37%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="工作包與負責線">工作包與負責線</th>
+<th scope="col" data-label="本包已取得的證據">本包已取得的證據</th>
+<th scope="col" data-label="尚不能判定的部分">尚不能判定的部分</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-0　C<br>資料結構<br>已接待補</th>
+<td data-label="本包已取得的證據">12/14 14:01 重驗第 10 階段，已發布結構通過，鍵已啟用。</td>
+<td data-label="尚不能判定的部分">逾期邊界、年度檢視及查詢異常根因仍需核對。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-1　B<br>主日與小組出席<br>已接待補</th>
+<td data-label="本包已取得的證據">代禱、視窗、出席、代簽稽核各一筆；重送新增零筆，共清理 8 筆。</td>
+<td data-label="尚不能判定的部分">待驗本人與代簽資格、撤權競爭及手機回覆。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-2　B<br>週報統計<br>已接待補</th>
+<td data-label="本包已取得的證據">修正臺北業務日期。並行提交兩次只讀回一筆，快照及測資清零。</td>
+<td data-label="尚不能判定的部分">仍須連回當週歷史名冊、牧養節點與區長收件範圍。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-3　B<br>關懷預警<br>已接待補</th>
+<td data-label="本包已取得的證據">測試 4／4。任務、派送意圖及日誌同一交易寫入，清除 6 筆。</td>
+<td data-label="尚不能判定的部分">待補週報與出席原事件、授權、派送及升級期限核可。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-4　B<br>生日與紀念日<br>已接待補</th>
+<td data-label="本包已取得的證據">明確拒絕派送時，保留量與接受數均歸零。</td>
+<td data-label="尚不能判定的部分">本人同意、跨日對帳及派送窗口待核定。結果未知不能當成已拒絕。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-5　A<br>課程與報名<br>實機完成</th>
+<td data-label="本包已取得的證據">實機 2／2。兩人搶末席，只有一筆報名和一張未付費用單；清除 9 列。</td>
+<td data-label="尚不能判定的部分">銀行請求為零。R2-A-017 尚未銷案，須比對 F12、原單與清理條件。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G2-6　A<br>奉獻<br>已接待補</th>
+<td data-label="本包已取得的證據">重送可查回原單，拒絕跨教會操作現金草稿；兩組分別清除 3、4 列。</td>
+<td data-label="尚不能判定的部分">草稿是測試建立，未證明實務代登、核銷及財務撤權可在同一交易完成。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">交接時以同一筆業務事件串起前後結果</h3>
+<p class="p">區長收到週報前，應確認當週名冊版本及管轄範圍；不能用今天的名冊回填昨天的出席。課程則要用原報名單追到付款結果，不能把「已占席」當成「已繳費」。</p>
+<p class="n">查證：《GS2-第一輪結案》同編號分包報告及負責線進度。G2-5 第 124–127 行；R2-A-017 至 021、R2-B-020 至 028、R2-C-007、008、024。</p>
+</section>
+<section id="g3"><h2>05　教會一個月：行事曆、場地與人力</h2>
+<p class="p">G3 的五包要處理多人同時預約、排班和請假。已證明的部分包括特定條件下的唯一性與整批回滾；尚未證明不同模組在同一案件上會依序完成。</p>
+<div class="scroll"><table class="pack" aria-label="05　教會一個月：行事曆、場地與人力"><colgroup><col style="width:23%"><col style="width:40%"><col style="width:37%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="工作包與負責線">工作包與負責線</th>
+<th scope="col" data-label="本包已取得的證據">本包已取得的證據</th>
+<th scope="col" data-label="尚不能判定的部分">尚不能判定的部分</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="工作包與負責線">G3-0　C<br>資料結構<br>實機完成</th>
+<td data-label="本包已取得的證據">最初 45／46：場地鎖缺少場地仍可建立。加上同步檢查後 46／46，含 22 表範圍與 20 鍵拒重。</td>
+<td data-label="尚不能判定的部分">結構測試通過不代表假別規則已核可。保留外審與各教會的適用條件確認。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G3-1　B<br>行事曆<br>已接待補</th>
+<td data-label="本包已取得的證據">四表測試 3／3，事件、封鎖日和提醒可重送，清除 5 筆。</td>
+<td data-label="尚不能判定的部分">最終狀態是「未送」。須核對原事件版本、停課、取消與手機收件。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G3-2　A<br>場地與資源<br>已接待補</th>
+<td data-label="本包已取得的證據">逾時後複驗 1／1。讀回 1 筆預約、2 把時段鎖與 1 筆意圖，清除 6 列。</td>
+<td data-label="尚不能判定的部分">待兩人同搶多時段，核對整案只成功一次，拒絕或逾時後完整釋放。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G3-3　B<br>服事排班<br>已接待補</th>
+<td data-label="本包已取得的證據">六表草稿涵蓋婉拒、24 小時遞補與並行接受僅一勝；清除 12 列。</td>
+<td data-label="尚不能判定的部分">待驗原邀請、發布、催覆及手機確認，另核定短期排班提醒比例。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G3-4　A<br>同工差勤<br>已接待補</th>
+<td data-label="本包已取得的證據">366 日、750 項在同一交易成功。另以第 751 項故意衝突，386 個前置版本不變，清除 1,121 列。</td>
+<td data-label="尚不能判定的部分">仍須核對假別、附件權限、額度與行事曆，並驗原案簽核及逾時排程。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">差勤測試證明回滾，不是容量上限</h3>
+<p class="p">第 751 項是刻意安排的衝突，結果顯示前面操作沒有部分留存。不能據此聲稱第 751 項必定超量，也不能推論所有匯入都可安全執行。第二輪需另測實際批量及失敗後的復原。</p>
+<p class="n">查證：《GS2-第一輪結案》同編號分包報告及負責線進度。G3-0 12/14 21:31、21:38 兩次回執；G3-4 CR-A-016 第 76–80 行；R2-C-022、030。</p>
+</section>
+<section id="g4"><h2>06　營運帳務：月結、試用、額度與發票</h2>
+<p class="p">G4 六包已對部分帳務記錄做重送和清理驗證。從付款到開票仍缺同一帳期、同一筆原單及同一事件的外部回執。</p>
+<div class="scroll"><table class="pack" aria-label="06　營運帳務：月結、試用、額度與發票"><colgroup><col style="width:23%"><col style="width:40%"><col style="width:37%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="工作包與負責線">工作包與負責線</th>
+<th scope="col" data-label="本包已取得的證據">本包已取得的證據</th>
+<th scope="col" data-label="尚不能判定的部分">尚不能判定的部分</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="工作包與負責線">G4-0　C<br>平台資料結構<br>已接待補</th>
+<td data-label="本包已取得的證據">12/14 14:01 重驗第 12 階段平台結構，鍵已啟用。</td>
+<td data-label="尚不能判定的部分">多產品隔離、已發布輸入與表單及檢視差異仍待外審。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G4-1　A<br>月結與扣款<br>已接待補</th>
+<td data-label="本包已取得的證據">兩個寫入者只建一個帳期；重送取得原快照。第 5 日付款意圖已清理，未呼叫銀行。</td>
+<td data-label="尚不能判定的部分">待查原單、拒絕及取消、欠費、通知和發票事件。未證明扣款成功。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G4-2　A<br>轉正與取消<br>已接待補</th>
+<td data-label="本包已取得的證據">宮格切換和試用作業各 1／1，同鍵重送後清理歸零。</td>
+<td data-label="尚不能判定的部分">須確認只清原試用版本，釋放後可再配發名額，並取得沙箱結果。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G4-3　A<br>訊息額度<br>已接待補</th>
+<td data-label="本包已取得的證據">同一事件只預扣一次，月額度與帳本清零。另有 5,001 筆跨頁離線測試。</td>
+<td data-label="尚不能判定的部分">達 70% 和 90% 時，待驗收件資格、原事件只送一次和未知結果查回。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G4-4　A<br>營運儀表板<br>已接待補</th>
+<td data-label="本包已取得的證據">測試 2／2，含唯讀與一筆核定平台快照寫入、查回、清理。</td>
+<td data-label="尚不能判定的部分">仍要證明授權撤回生效，且各來源採相同版本與統計截止時間。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G4-5　B<br>電子發票<br>已接待補</th>
+<td data-label="本包已取得的證據">一筆合成帳期重送不變版，清理歸零；離線測試 32／32。</td>
+<td data-label="尚不能判定的部分">未證明已開票。待付款事件同交易移交、E0、測試字軌與財政部測試平台回執。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">金流判讀必須保護付款人</h3>
+<p class="p">缺幣別、回覆逾時或無法驗簽時，維持結果未知。一般流程須先依原商戶訂單權威查詢，不建立新單或要求重付。已受 CX-023 限制的歷史未知原單不得另行探查、重送或扣款。第二輪的新沙箱案是獨立情境。</p>
+<p class="n">查證：《GS2-第一輪結案》同編號分包報告及負責線進度。G4-1 第 308、318–338 行；G4-5 第 59、69 行；R2-A-026 至 030、035 至 037，R2-B-034、035。</p>
+</section>
+<section id="g5"><h2>07　試營運準備與正式切換界線</h2>
+<p class="p">G5 的五包交付結構重播、離線壓力案例、文件、部分營運驗證和轉正式準備清單。這些成果可以用來排定試營運驗收，不能當作已經開始試營運。</p>
+<div class="scroll"><table class="pack" aria-label="07　試營運準備與正式切換界線"><colgroup><col style="width:23%"><col style="width:40%"><col style="width:37%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="工作包與負責線">工作包與負責線</th>
+<th scope="col" data-label="本包已取得的證據">本包已取得的證據</th>
+<th scope="col" data-label="尚不能判定的部分">尚不能判定的部分</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="工作包與負責線">G5-0　C<br>結構重播<br>實機完成</th>
+<td data-label="本包已取得的證據">第 13 階段唯讀核對 19 欄、3 鍵。M6 再用當輪匯出重播十階段，無新增操作。</td>
+<td data-label="尚不能判定的部分">仍需獨立比對表單與檢視 XML。方案匯出不是資料庫備份。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G5-1　C<br>彩排與壓力<br>自動完成</th>
+<td data-label="本包已取得的證據">離線驗二十教會隔離、重送及排空。M6 壓力分組 5／5。</td>
+<td data-label="尚不能判定的部分">未跑現場 L2、L3；未證實真測試通道下的負載、清場時限與資源基線。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G5-2　A<br>轉正式準備<br>縮減完成</th>
+<td data-label="本包已取得的證據">僅有七步準備清單。既有唯讀基線見 1 間教會、40 張表零筆，非最新完整盤點。</td>
+<td data-label="尚不能判定的部分">12 項教會歸屬及 3 張問卷表仍待覆核。需驗回復、環境隔離與 D12 書面核准。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G5-3　B<br>操作手冊<br>自動完成</th>
+<td data-label="本包已取得的證據">管理員 6 頁、會友 1 頁、營運 7 頁。三份手冊的文字與 Word 版本已逐頁核對。</td>
+<td data-label="尚不能判定的部分">內容配對不代表使用者操作成功。需核定公布版並依手冊完成 M6 操作。</td>
+</tr>
+<tr>
+<th scope="row" data-label="工作包與負責線">G5-4　B<br>試營運準備<br>已接待補</th>
+<td data-label="本包已取得的證據">離線核對 10 項保留工作。註冊草稿已有指定到期案例命中 1 筆及清理歸零。</td>
+<td data-label="尚不能判定的部分">待驗監控、排程、站內組態，以及一小時停用清理不影響同通道其他教會。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">只更改環境設定不足以切換</h3>
+<p class="p">現有服務仍有測試組織限定。若只改設定，可能漏掉資料端註冊，或由系統拒絕啟動。正式配置、金流、平台綁定與授權都須另行核定並逐包驗證；本次沒有執行任何正式動作。</p>
+<p class="n">查證：《GS2-第一輪結案》同編號分包報告及負責線進度。G5-2 第 9–15、84、106–114、134 行及線 B 12/14 08:55 紀錄；R2-A-031、033、038，R2-B-036 至 039，R2-C-028、029。</p>
+</section>
+<section id="m25"><h2>08　四場業務彩排：同版模擬與原場實機</h2>
+<p class="p">M2 至 M5 在同一程式版本共通過 196 次離線測試。下表中間欄是這次重跑，右欄是各線先前另外取得的證據。兩者的測試條件不同，不能相加或互相替代。</p>
+<div class="scroll"><table class="plain" aria-label="08　四場業務彩排：同版模擬與原場實機"><colgroup><col style="width:21%"><col style="width:36%"><col style="width:43%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="場次與判定">場次與判定</th>
+<th scope="col" data-label="同版離線模擬">同版離線模擬</th>
+<th scope="col" data-label="原場紀錄與第二輪驗收缺口">原場紀錄與第二輪驗收缺口</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="場次與判定">M2　開通<br>待判定</th>
+<td data-label="同版離線模擬">16／16。啟用 1、清理 14、無邀請碼送審 1。涵蓋腳本第 4、8、11 步。</td>
+<td data-label="原場紀錄與第二輪驗收缺口">先前以合成資料驗兩教會啟用及同名送審。需補 F12、保留基準教會、兩庫回復與手機加入。</td>
+</tr>
+<tr>
+<th scope="row" data-label="場次與判定">M3　教會一週<br>待判定</th>
+<td data-label="同版離線模擬">59／59。出席、關懷祝福、課程各 1；奉獻回呼 18、端點 4、服務兩個框架各 17。</td>
+<td data-label="原場紀錄與第二輪驗收缺口">g280 測試實機 2／2。10 筆出席、10 筆聯絡人已清零。本人與代簽、權限及實際通知需再驗。</td>
+</tr>
+<tr>
+<th scope="row" data-label="場次與判定">M4　教會一月<br>待判定</th>
+<td data-label="同版離線模擬">3／3。請假資料投影兩個框架各 1，排班 1。沒有把舊回合的行事曆測試加進來。</td>
+<td data-label="原場紀錄與第二輪驗收缺口">g290 排班實機 1／1，回收 12 列。仍缺同一請假案在 24、48、72 小時的排程與簽核紀錄。</td>
+</tr>
+<tr>
+<th scope="row" data-label="場次與判定">M5　一個帳期<br>待判定</th>
+<td data-label="同版離線模擬">118／118。通知 24、帳期時序 36、額度排程 8、試用生命週期 50。</td>
+<td data-label="原場紀錄與第二輪驗收缺口">g190 帳期實機 1／1，原列及測試教會已清理。尚缺同輪帳本、沙箱、用量及資源比對。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">已修正的故障與尚未解除的條件</h3>
+<p class="p">M3 曾因推播元件重複註冊、缺出席寫入服務而無法啟動。修正後又發現測試端與主機用不同時鐘計算週別，且查回少了日期欄位。清理程序因無法確認歸屬而停止。統一時鐘、補回欄位並逐筆對帳後，才完成重測。</p>
+<p class="p">M4 測試工具原本只接受固定教會，誤拒本場教會。改用這一場的核定範圍後通過。M34-001 已解除；M34-002 的跨包同案驗證仍列第二輪，不能用排班通過代替。</p>
+<p class="n">來源：M2–M5 各場報告、M3／M4 聯合報告與彩排缺陷紀錄、M6 步驟 1 及 m6/summary.json。</p>
+</section>
+<section id="m6"><h2>09　M6 試營運演練：仍待判定</h2>
+<p class="p">這次重跑驗證既有流程在相同版本下是否仍能運作，也檢查結構重播和清理規則。它沒有新建真實負載測試教會，也未執行正式切換。</p>
+<div class="scroll"><table class="plain" aria-label="09　M6 試營運演練：仍待判定"><colgroup><col style="width:25%"><col style="width:22%"><col style="width:53%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="步驟">步驟</th>
+<th scope="col" data-label="結果">結果</th>
+<th scope="col" data-label="可以採用的結論與限制">可以採用的結論與限制</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="步驟">1　重跑業務場次</th>
+<td data-label="結果">196／196</td>
+<td data-label="可以採用的結論與限制">沿用前頁四組離線結果，不是新增 196 個案例。</td>
+</tr>
+<tr>
+<th scope="row" data-label="步驟">2　負載與隔離</th>
+<td data-label="結果">5／5</td>
+<td data-label="可以採用的結論與限制">課程競爭 1、二十教會 4。課程案例與 M3 重複，不計為新的唯一案例。</td>
+</tr>
+<tr>
+<th scope="row" data-label="步驟">3　結構重播</th>
+<td data-label="結果">10／10 階段</td>
+<td data-label="可以採用的結論與限制">以測試組織已發布的匯出檔離線重播。十個計畫均無新增操作、無待啟用鍵，未發布使用者介面。</td>
+</tr>
+<tr>
+<th scope="row" data-label="步驟">4　清理規則</th>
+<td data-label="結果">101／101</td>
+<td data-label="可以採用的結論與限制">測試教會 60、LINE 41。沒有現場一小時清場及相鄰教會的前後基線。</td>
+</tr>
+<tr>
+<th scope="row" data-label="步驟">5　就緒及保留</th>
+<td data-label="結果">15／15</td>
+<td data-label="可以採用的結論與限制">就緒來源 10、營運規則 5。仍需核對站上監控、保留排程與帳本。</td>
+</tr>
+<tr>
+<th scope="row" data-label="步驟">6　轉正式</th>
+<td data-label="結果">未執行</td>
+<td data-label="可以採用的結論與限制">僅交付縮減版準備清單，保留 D12 書面核准要求。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">M6-C-001：十階段零變更之前發生了什麼</h3>
+<p class="p">第一次重播發現邀請碼保護欄位未啟用稽核。依 12 月 14 日核定，僅為 CR-B-010 新增的該欄位開啟稽核。欄位識別、型別、長度及必填設定未變。最初離線比對不足以證明 26 個關聯項，後續以部署工具直接核對原批 93／93，缺項與待啟用鍵皆為零。</p>
+<p class="p">因此「零操作」描述的是修正後的重播計畫，並非整個回合從未變更，也沒有證明所有表單與檢視都相同。XML 獨立差分仍在 R2-C-023。</p>
+<p class="n">來源：M6 報告 12/16 12:35、audit-proof.json、replay.json 及 R2-C-023、028、031。</p>
+</section>
+<section id="quality"><h2>10　建置與測試：可重現的證據範圍</h2>
+<p class="p">程式基準為 554d8ecd2。專案以 Release 建置，0 個錯誤、68 個警告。27 個測試專案串行執行，首跑有 32 份 TRX 測試結果檔。以下為測試專案的目標框架與執行次數，並非外掛部署版本或獨立業務情境數。</p>
+<div class="scroll"><table class="num" aria-label="10　建置與測試：可重現的證據範圍"><colgroup><col style="width:35%"><col style="width:15%"><col style="width:20%"><col style="width:15%"><col style="width:15%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="測試批次">測試批次</th>
+<th scope="col" data-label="檔數">檔數</th>
+<th scope="col" data-label="通過">通過</th>
+<th scope="col" data-label="失敗">失敗</th>
+<th scope="col" data-label="略過">略過</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="測試批次">.NET 10 首跑</th>
+<td data-label="檔數">24</td>
+<td data-label="通過">13,899</td>
+<td data-label="失敗">0</td>
+<td data-label="略過">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="測試批次">.NET Framework 4.8 首跑</th>
+<td data-label="檔數">8</td>
+<td data-label="通過">3,935</td>
+<td data-label="失敗">0</td>
+<td data-label="略過">0</td>
+</tr>
+<tr>
+<th scope="row" data-label="測試批次">首跑合計</th>
+<td data-label="檔數">32</td>
+<td data-label="通過">17,834</td>
+<td data-label="失敗">0</td>
+<td data-label="略過">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="測試批次">同版定向補跑</th>
+<td data-label="檔數">1</td>
+<td data-label="通過">1</td>
+<td data-label="失敗">0</td>
+<td data-label="略過">0</td>
+</tr>
+</tbody></table></div>
+<p class="p">首次略過的是 G3 歷史階段兩份原始匯出的配對檢查。補齊原件後，同版只補跑這一項並通過。首跑仍保留一次略過；沒有把後來的結果回填成「首次全部通過」。</p>
+<h3 class="h">測試刻意排除了哪些範圍</h3>
+<p class="p">按操作說明 02 §4，排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI 及 LiveGS2。這批結果不能證明銀行、電子發票、真實通道或測試組織全流程已通過。</p>
+<h3 class="h">警告與其他品質檢查</h3>
+<p class="p">將建置日誌中重複列出的相同警告計一次，過時介面 39 則、可空性相關 20 則、文件參照 8 則、重複匯入 1 則。建議先追查可能造成執行時錯誤的空值路徑，再依影響替換舊介面。未把建置成功寫成零警告。</p>
+<p class="p">原回合衝突標記與測試篩選各 7／7，進度頁 38／38；文件 3,595 檔與編碼 27 檔未報錯。原回合未完成進度頁畫面目視確認，不能用自動測試替代。</p>
+<p class="n">來源：gate.json、build.log、restore-pair.log、《GS2-第一輪結案》同版全方案守門。各框架的檔數與結果由原始回執分組重算。</p>
+</section>
+<section id="risk"><h2>11　放行前必須處理的風險</h2>
+<p class="p">以下按影響與依賴關係建議處理順序，並非新增的缺陷等級或時程承諾。任何一項缺少可查證的回執，都不能據此宣告正式就緒。</p>
+<div class="scroll"><table class="plain" aria-label="11　放行前必須處理的風險"><colgroup><col style="width:24%"><col style="width:40%"><col style="width:36%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="風險與索引">風險與索引</th>
+<th scope="col" data-label="為什麼仍不能放行">為什麼仍不能放行</th>
+<th scope="col" data-label="解除條件">解除條件</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="風險與索引">測試資料不可回復<br>C-012、018、033</th>
+<td data-label="為什麼仍不能放行">F12 是受控建立與清理測試資料的入口。父動作未註冊，套用關閉；只有角色讀回不能證明執行時交易安全。</td>
+<td data-label="解除條件">兩庫備份與回復先驗證。完成可信時間、身分、權限、五個動詞允許與拒絕，以及回滾零殘留。</td>
+</tr>
+<tr>
+<th scope="row" data-label="風險與索引">跨教會誤授權<br>A-016、B-019</th>
+<td data-label="為什麼仍不能放行">自有表能拒絕重送，仍不代表接到原邀請、原審核、同通道手機後，角色與收件人正確。</td>
+<td data-label="解除條件">並行驗甲乙教會，含同名、撤權、重送及異教會代碼。核對唯一稽核與無關租戶前後不變。</td>
+</tr>
+<tr>
+<th scope="row" data-label="風險與索引">重複扣款或開票<br>A-027、037<br>B-034、035</th>
+<td data-label="為什麼仍不能放行">付款意圖、付款成功及開票是不同事件。資料不足不能當作拒絕，取消也不能自行推定已退款。</td>
+<td data-label="解除條件">僅已驗簽、原案相符、明確失敗且有已知拒絕碼才判失敗。確認銀行書面幣別及原事件，再驗測試平台回執。</td>
+</tr>
+<tr>
+<th scope="row" data-label="風險與索引">資源殘留<br>B-038、C-028</th>
+<td data-label="為什麼仍不能放行">離線排空不能證明測試站壓力解除後，佇列、連線及宮格全部復原。</td>
+<td data-label="解除條件">L2 以測試 D365、模擬 LINE 驗 20 間教會；L3 在同一 T01 驗兩間。逐鍵清理並比較首末數據。</td>
+</tr>
+<tr>
+<th scope="row" data-label="風險與索引">歷史異動未釐清<br>C-027、032</th>
+<td data-label="為什麼仍不能放行">既有事件另有殘留範圍與兩筆通道異動待釐清。沒有證據不能推論原因，也不能重播來補證。</td>
+<td data-label="解除條件">由維運限原識別與時段做唯讀對帳，保全版本、前值及可歸因紀錄，另交專項稽核。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">個案：連線歸還與關閉是兩個不同時點</h3>
+<p class="p">M5 原場連線取得與歸還各 5 次。主機停止後、擁有者釋放前仍有 1 條閒置連線，租用和等待均為 0。後續才關閉連線池。不能把釋放前狀態寫成全零，也不能把這次結果推論為長時間壓力下無洩漏。</p>
+<p class="n">索引省略 R2- 前綴。來源：各列同號清冊、M5 12/16 05:06 原場資源紀錄、M6 報告及專案付款判定規則。</p>
+</section>
+<section id="decide"><h2>12　第二輪的決策與交接順序</h2>
+<p class="p">第二輪排程仍待使用者核定，以下是建議順序，並非上線時程。</p>
+<h3 class="h">先交付環境，再驗同案交易</h3>
+<p class="p">維運先交兩庫備份及復原證明、站內權限、三把鎖、監控取樣與 QR 素材。線 C 核對代碼使用史，待 F12 放行後建立基準教會，驗證清理時能排除該教會。</p>
+<p class="p">三線再用同一版本、教會和事件，依序驗開通、一週、一月、帳期和試營運。每場保留首寫前與清理後數據。銀行證明、測試字軌與外審可平行追件。</p>
+<h3 class="h">須保留原決策方向的七個 CX 編號</h3>
+<div class="scroll"><table class="plain" aria-label="12　第二輪的決策與交接順序"><colgroup><col style="width:26%"><col style="width:74%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="決策編號">決策編號</th>
+<th scope="col" data-label="第二輪要確認的事項">第二輪要確認的事項</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="決策編號">CX-010</th>
+<td data-label="第二輪要確認的事項">已驗原單僅供受限診斷。缺幣別仍為未知，書面證明依 CX-023。</td>
+</tr>
+<tr>
+<th scope="row" data-label="決策編號">CX-014、CX-035</th>
+<td data-label="第二輪要確認的事項">原單限原用途續辦，與 G1-7 的會員註冊共用接線依實際版本核對。</td>
+</tr>
+<tr>
+<th scope="row" data-label="決策編號">CX-034、CX-036</th>
+<td data-label="第二輪要確認的事項">父動作 V2 的識別碼傳輸、同版客戶端、執行身分、權限與交易現場回執。</td>
+</tr>
+<tr>
+<th scope="row" data-label="決策編號">CX-039</th>
+<td data-label="第二輪要確認的事項">核對生命週期七值與九值的對應，只允許清理原試用世代。</td>
+</tr>
+<tr>
+<th scope="row" data-label="決策編號">CX-040</th>
+<td data-label="第二輪要確認的事項">核對課程所屬教會、同一交易占席及末席競爭。已有測試不代替批核。</td>
+</tr>
+</tbody></table></div>
+<p class="p">其他需確認的政策包括排班與短期提醒比例、關懷頻率與升級期限、祝福窗口與分頁、手冊實操，以及各教會假別。對應 B-016、024、028、032、036 及 C-022。</p>
+<h3 class="h">最後由使用者逐場判定</h3>
+<p class="p">先取得機器證據，再請使用者按步驟確認手機畫面。記錄預期、實際回覆、伺服器讀回及待修項目。阻擋缺陷修復後重測未過步驟，五場分別判定。即使 M6 通過，也不能取代 D12 書面核准。</p>
+<p class="n">依據：補充 05 §10、03 §5–8、《GS2-第一輪結案》暫定 CX、R2-C-012 至 020、025、033。</p>
+</section>
+<section id="mix"><h2>13　第二輪清單：110 筆登記，109 筆未結</h2>
+<p class="p">跨線追蹤同一事件時，各線仍須分別交件。以下依原編號與 18 個類別計數。</p>
+<div class="scroll"><table class="cats" aria-label="13　第二輪清單：110 筆登記，109 筆未結"><colgroup><col style="width:45%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:13%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="原清冊類別">原清冊類別</th>
+<th scope="col" data-label="線 A">線 A</th>
+<th scope="col" data-label="線 B">線 B</th>
+<th scope="col" data-label="線 C">線 C</th>
+<th scope="col" data-label="登記">登記</th>
+<th scope="col" data-label="未結">未結</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="原清冊類別">實機</th>
+<td data-label="線 A">14</td>
+<td data-label="線 B">3</td>
+<td data-label="線 C">8</td>
+<td data-label="登記">25</td>
+<td data-label="未結">25</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">外審</th>
+<td data-label="線 A">5</td>
+<td data-label="線 B">11</td>
+<td data-label="線 C">8</td>
+<td data-label="登記">24</td>
+<td data-label="未結">24</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">維運交件</th>
+<td data-label="線 A">2</td>
+<td data-label="線 B">4</td>
+<td data-label="線 C">8</td>
+<td data-label="登記">14</td>
+<td data-label="未結">14</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">手機</th>
+<td data-label="線 A">5</td>
+<td data-label="線 B">4</td>
+<td data-label="線 C">3</td>
+<td data-label="登記">12</td>
+<td data-label="未結">12</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">暫定批核</th>
+<td data-label="線 A">2</td>
+<td data-label="線 B">6</td>
+<td data-label="線 C">1</td>
+<td data-label="登記">9</td>
+<td data-label="未結">9</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">跨包實機</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">9</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">9</td>
+<td data-label="未結">9</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">廠商交件</th>
+<td data-label="線 A">3</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">3</td>
+<td data-label="未結">3</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">跨包權威／實機</th>
+<td data-label="線 A">3</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">3</td>
+<td data-label="未結">3</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">稽核必修</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">1</td>
+<td data-label="線 C">1</td>
+<td data-label="登記">2</td>
+<td data-label="未結">2</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">縮減</th>
+<td data-label="線 A">1</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">環境守門</th>
+<td data-label="線 A">1</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">1</td>
+<td data-label="未結">0</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">跨包權威／金流實機</th>
+<td data-label="線 A">1</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">正式環境啟用前置</th>
+<td data-label="線 A">1</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">實機（已接 D365）</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">1</td>
+<td data-label="線 C">0</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">權威資料與實機</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">1</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">維運交件／專項稽核</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">1</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">權威資料／實機</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">1</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">維運唯讀對帳</th>
+<td data-label="線 A">0</td>
+<td data-label="線 B">0</td>
+<td data-label="線 C">1</td>
+<td data-label="登記">1</td>
+<td data-label="未結">1</td>
+</tr>
+<tr>
+<th scope="row" data-label="原清冊類別">合計</th>
+<td data-label="線 A">38</td>
+<td data-label="線 B">39</td>
+<td data-label="線 C">33</td>
+<td data-label="登記">110</td>
+<td data-label="未結">109</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">如何利用這份清單分派工作</h3>
+<p class="p">實機、外審、維運交件與手機合計 75 筆，占未結案的 68.8%，不代表工時或進度。9 筆跨包實機皆列在線 B，仍須跨線配合。</p>
+<p class="n">附錄依三線「第二輪待補」原編號排序，僅 R2-A-034 已結案。清冊描述未來驗收條件，不授權正式操作。</p>
+</section>
+<section id="appA1"><h2>附錄 A1　開通與管理員</h2>
+<p class="n">線 A 第二輪清冊　001–010　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 A1　開通與管理員"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-A-001">
+<th scope="row" data-label="編號與類別">R2-A-001<br>實機</th>
+<td data-label="工作範圍及主題">G1-1<br>T00 回呼、預設選單與五個動作</td>
+<td data-label="清冊完成條件與限制">以同一 T00 官方驗證成功及下游 200，讀回 A0 預設、五入口與回復清冊。</td>
+</tr>
+<tr id="R2-A-002">
+<th scope="row" data-label="編號與類別">R2-A-002<br>手機</th>
+<td data-label="工作範圍及主題">G1-1<br>申請 LIFF 手機流程由 M2 驗收</td>
+<td data-label="清冊完成條件與限制">依 03 §5 取得當輪手機確認與伺服器讀回。</td>
+</tr>
+<tr id="R2-A-003">
+<th scope="row" data-label="編號與類別">R2-A-003<br>實機</th>
+<td data-label="工作範圍及主題">G1-2<br>具名推播、簽章與 F12 同案查回</td>
+<td data-label="清冊完成條件與限制">核對本輪審核前後、F12 父 Action 發布及權威確認、原 Lookup、測試旗標，按原主鍵清理。</td>
+</tr>
+<tr id="R2-A-004">
+<th scope="row" data-label="編號與類別">R2-A-004<br>廠商交件</th>
+<td data-label="工作範圍及主題">G1-3<br>永豐 §8.4 與 §8.5 書面幣別證明</td>
+<td data-label="清冊完成條件與限制">在已驗簽且核對原交易時取得可驗的 TWD 證明，才能驗付款成功、入帳及配發。</td>
+</tr>
+<tr id="R2-A-005">
+<th scope="row" data-label="編號與類別">R2-A-005<br>實機</th>
+<td data-label="工作範圍及主題">G1-3<br>重疊工作程序的全站查單上限與身分</td>
+<td data-label="清冊完成條件與限制">同輪證明來源速率、站內並行上限、逾時與身分。超限零查詢及零資料寫入。</td>
+</tr>
+<tr id="R2-A-006">
+<th scope="row" data-label="編號與類別">R2-A-006<br>實機</th>
+<td data-label="工作範圍及主題">G1-3<br>REGULAR 第二期後續扣款的處置與讀回</td>
+<td data-label="清冊完成條件與限制">在後續核定窗口讀回原排程與處置證據。</td>
+</tr>
+<tr id="R2-A-007">
+<th scope="row" data-label="編號與類別">R2-A-007<br>手機</th>
+<td data-label="工作範圍及主題">G1-3<br>綁卡與實際頁面操作由 M2 驗收</td>
+<td data-label="清冊完成條件與限制">取得手機實際操作與同輪權威狀態讀回。</td>
+</tr>
+<tr id="R2-A-008">
+<th scope="row" data-label="編號與類別">R2-A-008<br>維運交件</th>
+<td data-label="工作範圍及主題">G1-5<br>T01 核定的公開 PNG 原圖、預覽與同一官方加好友映射</td>
+<td data-label="清冊完成條件與限制">匿名 HTTPS 讀回、逐張解碼確認同一 T01 並保留 PNG 雜湊。</td>
+</tr>
+<tr id="R2-A-009">
+<th scope="row" data-label="編號與類別">R2-A-009<br>實機</th>
+<td data-label="工作範圍及主題">G1-5<br>原邀請同交易、簽章及 F8 權限</td>
+<td data-label="清冊完成條件與限制">以核定測試教會的正式邀請與原事件完成同輪 F12 讀回，核對 Contact、有效管理角色、唯一稽核及原宮格，並依原主鍵精確清理。</td>
+</tr>
+<tr id="R2-A-010">
+<th scope="row" data-label="編號與類別">R2-A-010<br>手機</th>
+<td data-label="工作範圍及主題">G1-5<br>三種加入情境與 CX-018 操作者／時段</td>
+<td data-label="清冊完成條件與限制">先收機器證據，再驗本人、轉交、原為好友及每案伺服器讀回。</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="appA2"><h2>附錄 A2　交接與付款</h2>
+<p class="n">線 A 第二輪清冊　011–016　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 A2　交接與付款"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-A-011">
+<th scope="row" data-label="編號與類別">R2-A-011<br>外審</th>
+<td data-label="工作範圍及主題">G1-1／G1-2／G1-3／G1-5<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">補高風險授權、付款結果及管理員跨教會權限安全審查，處理 Critical／High。</td>
+</tr>
+<tr id="R2-A-012">
+<th scope="row" data-label="編號與類別">R2-A-012<br>維運交件</th>
+<td data-label="工作範圍及主題">G1-1／G1-2／G1-3／G1-5<br>原站身分、組態及回復證明</td>
+<td data-label="清冊完成條件與限制">由維運交受權路徑與原站權限，逐項讀回部署／保護基線並核對各用途。</td>
+</tr>
+<tr id="R2-A-013">
+<th scope="row" data-label="編號與類別">R2-A-013<br>暫定批核</th>
+<td data-label="工作範圍及主題">G1-3<br>CX-010 已驗原單的安全診斷投影</td>
+<td data-label="清冊完成條件與限制">批核只新增診斷，複審欄位保留與身份隔離，確認仍受永久付款分類約束。</td>
+</tr>
+<tr id="R2-A-014">
+<th scope="row" data-label="編號與類別">R2-A-014<br>實機</th>
+<td data-label="工作範圍及主題">G1-3<br>退款、失效與已付款續配互斥</td>
+<td data-label="清冊完成條件與限制">接同一權威付款及 F3 同交易／等價守門，驗原付款、原配發、名額、Channel 與資料清理。</td>
+</tr>
+<tr id="R2-A-015">
+<th scope="row" data-label="編號與類別">R2-A-015<br>實機</th>
+<td data-label="工作範圍及主題">G1-3<br>書面幣別、新沙箱成功、逾時、拒絕與取消；雙教會配發</td>
+<td data-label="清冊完成條件與限制">取得銀行書面幣別規格與第二輪測試程序所需 JesusTest profile、F12 測試教會及場景輸入後，以全新訂單驗終態、原單查回、零入帳／配發及精確清理；F3 入口提供後驗雙教會讀回；依 03 另排手機。原未知單依 CX-023 永不重建或重扣。</td>
+</tr>
+<tr id="R2-A-016">
+<th scope="row" data-label="編號與類別">R2-A-016<br>外審</th>
+<td data-label="工作範圍及主題">G1-5<br>首次兌換四項原子交易與跨教會權限</td>
+<td data-label="清冊完成條件與限制">核對發碼 Channel 與權威教會、原 webhook 事件、正式邀請、Contact、有效角色及一次稽核；回覆遺失依原業務鍵恢復。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">兩種付款案件不可混用</h3>
+<p class="p">先前幣別不足的未知原單受 CX-023 保護，不得用它嘗試拒絕或取消。新沙箱案須另具核定的測試身分、使用情境和獨立業務意圖；建立後的結果查詢須沿用自己的原單，不可為了取得成功畫面而再次扣款。</p>
+</section>
+<section id="appA3"><h2>附錄 A3　課程、奉獻與差勤</h2>
+<p class="n">線 A 第二輪清冊　017–022　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 A3　課程、奉獻與差勤"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-A-017">
+<th scope="row" data-label="編號與類別">R2-A-017<br>實機</th>
+<td data-label="工作範圍及主題">G2-5<br>CR-A-013 發布後的原案席次與付款核對</td>
+<td data-label="清冊完成條件與限制">以 F12 在核定測試教會執行建立、兩人最後席次競爭、付款原單讀回、精確清理與清理後基線核對。依 CR-A-013 已發布 metadata 鎖定資料形狀；只用該測試教會，不使用未知銀行原單。</td>
+</tr>
+<tr id="R2-A-018">
+<th scope="row" data-label="編號與類別">R2-A-018<br>廠商交件</th>
+<td data-label="工作範圍及主題">G2-5／G2-6<br>同一原案的書面幣別證明</td>
+<td data-label="清冊完成條件與限制">核對官方書面、再以新沙箱測試單重跑付款成功／逾時及已驗回跳，不處理既有原未知單。</td>
+</tr>
+<tr id="R2-A-019">
+<th scope="row" data-label="編號與類別">R2-A-019<br>手機</th>
+<td data-label="工作範圍及主題">G2-5／G2-6<br>M3 手機完成課程報名與奉獻驗收</td>
+<td data-label="清冊完成條件與限制">在同輪測試站由授權測試帳戶取得手機與伺服器回執。</td>
+</tr>
+<tr id="R2-A-020">
+<th scope="row" data-label="編號與類別">R2-A-020<br>外審</th>
+<td data-label="工作範圍及主題">G2-5／G2-6<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">安全審查確認同一原單、F8、D365 交易原子性與缺幣別守門，修畢阻擋發現。</td>
+</tr>
+<tr id="R2-A-021">
+<th scope="row" data-label="編號與類別">R2-A-021<br>跨包權威／實機</th>
+<td data-label="工作範圍及主題">G2-6<br>撤權、現金代登及核銷同交易</td>
+<td data-label="清冊完成條件與限制">取得正式 F8 同交易權威後，在核定測試教會驗撤權競爭、原子代登／核銷及結果讀回；不處理未知銀行原單。缺權威時產品維持 fail closed。</td>
+</tr>
+<tr id="R2-A-022">
+<th scope="row" data-label="編號與類別">R2-A-022<br>實機</th>
+<td data-label="工作範圍及主題">G3-4<br>假別核定、附件權限、行事曆及簽核</td>
+<td data-label="清冊完成條件與限制">取得教會確認與權威欄鍵／交易讀回後，以 F12 精確建立同一測試教會假別及原請假，讀回申請編號、明細、額度、行事曆及附件，再由唯一 F4 清理並逐鍵確認回到基線。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">課程已有實機結果，為何仍列待辦？</h3>
+<p class="p">G2-5 原有回執可以證明最後一席只有一人取得，並已清理測試列。R2-A-017 另要求以核定教會、F12 和付款原單核對完整流程。交接時應先比對現有回執涵蓋哪些條件，缺件才補驗；本報告不替原清單銷案。</p>
+</section>
+<section id="appA4"><h2>附錄 A4　場地、帳務與試用</h2>
+<p class="n">線 A 第二輪清冊　023–028　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 A4　場地、帳務與試用"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-A-023">
+<th scope="row" data-label="編號與類別">R2-A-023<br>實機</th>
+<td data-label="工作範圍及主題">G3-2<br>多時段鎖、申請鍵與審核版本</td>
+<td data-label="清冊完成條件與限制">以 F12 讓兩位測試操作者同時競爭多時段，讀回唯一原子成功案、全部時鎖及 F9 世代，驗 F4 精確釋放後回到基線。</td>
+</tr>
+<tr id="R2-A-024">
+<th scope="row" data-label="編號與類別">R2-A-024<br>手機</th>
+<td data-label="工作範圍及主題">G3-4／G3-2<br>同場手機驗場地與差勤</td>
+<td data-label="清冊完成條件與限制">線 C 補完整 M4 和資源首末回執，測試教會再以手機走原場地請求、F9、請假及私有附件，取相同原案及清理讀回。</td>
+</tr>
+<tr id="R2-A-025">
+<th scope="row" data-label="編號與類別">R2-A-025<br>外審</th>
+<td data-label="工作範圍及主題">G3-4／G3-2<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">補附件、時段鎖、F9 及跨教會安全審查，修正任何放行阻擋問題。</td>
+</tr>
+<tr id="R2-A-026">
+<th scope="row" data-label="編號與類別">R2-A-026<br>實機</th>
+<td data-label="工作範圍及主題">G4-1<br>帳期、權威通知、發票與排程</td>
+<td data-label="清冊完成條件與限制">僅用新沙箱測試案讀回已核定原帳期、權威通知、F4、發票事件及 S-A／S-M 接線；CR-A-014 欄鍵、F8、F4／F5 fence 取得可驗發布讀回前不進行持久寫入或推播。付款成功另需銀行明示幣別證據。</td>
+</tr>
+<tr id="R2-A-027">
+<th scope="row" data-label="編號與類別">R2-A-027<br>廠商交件</th>
+<td data-label="工作範圍及主題">G4-1／G4-2<br>銀行規格、全新測試案與試用結果</td>
+<td data-label="清冊完成條件與限制">銀行提供書面幣別及金額規格，第二輪測試程序具備 JesusTest profile 與核定新單輸入後，驗 G4-1 成功／逾時／明確拒絕／取消及同原單讀回；依 CR-A-015 與第二輪核准程序驗 G4-2 P／C。未知原單照 CX-023 不查、不重建、不重扣。</td>
+</tr>
+<tr id="R2-A-028">
+<th scope="row" data-label="編號與類別">R2-A-028<br>實機</th>
+<td data-label="工作範圍及主題">G4-2<br>原試用清理、名額再配發</td>
+<td data-label="清冊完成條件與限制">以 F12 同一原試用世代讀回 F4 專屬授權、精確宮格／別名／作業；需先有發布世代及 durable claim／清理／換版讀回，精確清理後再讀原名額並驗可再次配發。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">兩條時間線都要保留</h3>
+<p class="p">帳務案要從原帳期追到付款與通知事件；試用案則從原試用版本追到換版、清理和名額再配發。舊作業延後抵達時，仍須核對原版本，不得清除後來已轉正的使用者或新配發的名額。</p>
+</section>
+<section id="appA5"><h2>附錄 A5　轉正式與環境</h2>
+<p class="n">線 A 第二輪清冊　029–034　R2-A-034 已結案，其餘未結。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 A5　轉正式與環境"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-A-029">
+<th scope="row" data-label="編號與類別">R2-A-029<br>實機</th>
+<td data-label="工作範圍及主題">G4-1／G4-2<br>帳務與試用同場、手機及判定</td>
+<td data-label="清冊完成條件與限制">補同一測試教會作業、換版、逐鍵回收及手機取證，再依 03 判定。</td>
+</tr>
+<tr id="R2-A-030">
+<th scope="row" data-label="編號與類別">R2-A-030<br>外審</th>
+<td data-label="工作範圍及主題">G4-1／G4-2<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">補帳務、回呼、冪等、正式訊息收件人及清理外部安全審查，修正阻擋缺陷。</td>
+</tr>
+<tr id="R2-A-031">
+<th scope="row" data-label="編號與類別">R2-A-031<br>縮減</th>
+<td data-label="工作範圍及主題">G5-2<br>M5、回復驗證及 D12 書准</td>
+<td data-label="清冊完成條件與限制">等 M5 測試站帳務資料端與同輪資源證據、D12 書面核定及核定複本的復原驗證。核定窗口另以同版 G5-0 在核定複本重驗，依核定範圍執行。</td>
+</tr>
+<tr id="R2-A-032">
+<th scope="row" data-label="編號與類別">R2-A-032<br>暫定批核</th>
+<td data-label="工作範圍及主題">G1-2／M2<br>父動作 V2 與實際權限</td>
+<td data-label="清冊完成條件與限制">批核 V2，驗同一測試組織上五父 API、實際執行身分、事務／權威時間及同鍵重播，核對完整清理清冊。</td>
+</tr>
+<tr id="R2-A-033">
+<th scope="row" data-label="編號與類別">R2-A-033<br>實機</th>
+<td data-label="工作範圍及主題">G5-2<br>12 張業務表原教會路徑與問卷三表唯讀筆數</td>
+<td data-label="清冊完成條件與限制">以權威教會測試旗標、產品及原 Lookup 核對逐實體完整筆數，回執只列實體、總數、時間與覆蓋。</td>
+</tr>
+<tr id="R2-A-034">
+<th scope="row" data-label="編號與類別">R2-A-034<br>環境守門</th>
+<td data-label="工作範圍及主題">全方案<br>已結案：保留歷史統計與未實跑項</td>
+<td data-label="清冊完成條件與限制">本列處理原則已結案；若第二輪因環境修復重跑，逐項保留實際通過／略過／失敗與原始 TRX，不套用全方案零略過門檻，也不宣稱已執行被略過項。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">唯讀盤點不等於正式切換</h3>
+<p class="p">R2-A-033 與 R2-C-029 要核對同一範圍。舊回合的問卷查詢形狀測試雖為 18／18，但連線逾時發生在送出計數查詢前，因此不能推論三張表都是零筆。應保留未取得狀態，直到有符合範圍的兩輪結果。</p>
+</section>
+<section id="appA6"><h2>附錄 A6　跨模組交易與隔離</h2>
+<p class="n">線 A 第二輪清冊　035–038　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 A6　跨模組交易與隔離"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-A-035">
+<th scope="row" data-label="編號與類別">R2-A-035<br>跨包權威／實機</th>
+<td data-label="工作範圍及主題">G4-3<br>額度門檻與原事件通知</td>
+<td data-label="清冊完成條件與限制">取得正式收件人、事件派送與未知結果讀回契約後，僅對核定測試教會各觸發 70%／90% 一次並核對原事件及清理；此跨包權威驗收不阻擋 G4-3 自有表完成後改列「實機待補（已接 D365）」。</td>
+</tr>
+<tr id="R2-A-036">
+<th scope="row" data-label="編號與類別">R2-A-036<br>跨包權威／實機</th>
+<td data-label="工作範圍及主題">G4-4<br>儀表板授權與共用截止時間</td>
+<td data-label="清冊完成條件與限制">取得正式 F8 與來源權威後，驗授權撤回、共同世代／截止時間及跨來源一致性；僅屬第二輪跨包驗收，不回退 G4-4 第一輪「實機待補（已接 D365）」狀態。缺權威時正式 DI 仍 fail closed。</td>
+</tr>
+<tr id="R2-A-037">
+<th scope="row" data-label="編號與類別">R2-A-037<br>跨包權威／金流實機</th>
+<td data-label="工作範圍及主題">G4-1<br>付款原單與原事件交付</td>
+<td data-label="清冊完成條件與限制">依核定沙箱與測試教會驗 F10 明確拒絕／取消及權威查詢，成功依銀行書面幣別證明；以同 EventId 驗 F4/F5 同交易接手、通知重送與未知結果讀回。此項列第二輪，不阻擋 G4-1 自有表改列「實機待補（已接 D365）」。</td>
+</tr>
+<tr id="R2-A-038">
+<th scope="row" data-label="編號與類別">R2-A-038<br>正式環境啟用前置</th>
+<td data-label="工作範圍及主題">G5-2<br>跨環境組態與服務註冊限制</td>
+<td data-label="清冊完成條件與限制">正式環境另核准 OrganizationScope、資料端 profile、正式 payment gateway、平台 Account/DataBinding、F8/F4/F5 權威及逐包正式驗收；保持測試／正式 profile 分離，缺依賴時以啟動診斷阻止靜默漏註冊。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">例：接近訊息額度時的交接</h3>
+<p class="p">營運畫面若顯示用量達 90%，應能追到同一帳期與統計截止時間，並查到該門檻的原始事件及核定收件人。若回覆遺失，先核對該事件的派送狀態，不另造事件重送。這是第二輪應驗證的情境，並非已經取得的結果。</p>
+</section>
+<section id="appB1"><h2>附錄 B1　宮格、設定與註冊</h2>
+<p class="n">線 B 第二輪清冊　001–009　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 B1　宮格、設定與註冊"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-B-001">
+<th scope="row" data-label="編號與類別">R2-B-001<br>維運交件</th>
+<td data-label="工作範圍及主題">G1-4<br>原站 SQL 寫入權及三把鎖</td>
+<td data-label="清冊完成條件與限制">以 GoodShepherd2Test 原程序核對實際執行版本及既有公開組態，再核對有效 SQL 權限、三鎖及 g201／T01 清冊。</td>
+</tr>
+<tr id="R2-B-002">
+<th scope="row" data-label="編號與類別">R2-B-002<br>實機</th>
+<td data-label="工作範圍及主題">G1-4<br>C-012 容量帳、T01 單張探測及整組換版清理</td>
+<td data-label="清冊完成條件與限制">單張先核本輪歸屬與刪除回基線，整組另核 g201 帶領關聯、主題色、原換版作業與逐版清理。</td>
+</tr>
+<tr id="R2-B-003">
+<th scope="row" data-label="編號與類別">R2-B-003<br>手機</th>
+<td data-label="工作範圍及主題">G1-4<br>T01 掃 QR 與角色宮格檢查</td>
+<td data-label="清冊完成條件與限制">M2 手機核對並收受限回執。</td>
+</tr>
+<tr id="R2-B-004">
+<th scope="row" data-label="編號與類別">R2-B-004<br>外審</th>
+<td data-label="工作範圍及主題">G1-4<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">稽核整合版本與補完外部審查。</td>
+</tr>
+<tr id="R2-B-005">
+<th scope="row" data-label="編號與類別">R2-B-005<br>維運交件</th>
+<td data-label="工作範圍及主題">G1-6<br>素材表、索引、讀寫權與鎖</td>
+<td data-label="清冊完成條件與限制">由維運證成原站身分及依要求讀回表與索引。</td>
+</tr>
+<tr id="R2-B-006">
+<th scope="row" data-label="編號與類別">R2-B-006<br>實機（已接 D365）</th>
+<td data-label="工作範圍及主題">G1-6<br>標誌、角色換版與交接</td>
+<td data-label="清冊完成條件與限制">按原清冊完成 T01 原 Channel 設定／Logo／角色換版與七日交接並附讀回；手機與站內 SQL 見 R2-B-005、007。</td>
+</tr>
+<tr id="R2-B-007">
+<th scope="row" data-label="編號與類別">R2-B-007<br>手機</th>
+<td data-label="工作範圍及主題">G1-6<br>設定及角色的 T01 操作</td>
+<td data-label="清冊完成條件與限制">M2 以測試帳號完成並記錄手機結果。</td>
+</tr>
+<tr id="R2-B-008">
+<th scope="row" data-label="編號與類別">R2-B-008<br>外審</th>
+<td data-label="工作範圍及主題">G1-6<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">審實際整合版 F7 與找回授權。</td>
+</tr>
+<tr id="R2-B-009">
+<th scope="row" data-label="編號與類別">R2-B-009<br>手機</th>
+<td data-label="工作範圍及主題">G1-7<br>操作者、時段與同通道管理員</td>
+<td data-label="清冊完成條件與限制">手機完成原卡／邀請與同 Channel 宮格確認，保留 UTC 起訖及清冊。</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="appB2"><h2>附錄 B2　審核、交接與公告</h2>
+<p class="n">線 B 第二輪清冊　010–018　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 B2　審核、交接與公告"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-B-010">
+<th scope="row" data-label="編號與類別">R2-B-010<br>外審</th>
+<td data-label="工作範圍及主題">G1-7<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">複審 CX-014 原單同交易與 CX-035 A 原卡、撤權和同案重播。</td>
+</tr>
+<tr id="R2-B-011">
+<th scope="row" data-label="編號與類別">R2-B-011<br>實機</th>
+<td data-label="工作範圍及主題">G1-9<br>04 §4 同輪六項 T01 證據</td>
+<td data-label="清冊完成條件與限制">同輪發布、三卡單次 Reply、重送及拒絕、原 Channel 與公告及稽核讀回、額度相同、精確清理。</td>
+</tr>
+<tr id="R2-B-012">
+<th scope="row" data-label="編號與類別">R2-B-012<br>外審</th>
+<td data-label="工作範圍及主題">G1-9<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">複審原案來源及受眾隔離。</td>
+</tr>
+<tr id="R2-B-013">
+<th scope="row" data-label="編號與類別">R2-B-013<br>暫定批核</th>
+<td data-label="工作範圍及主題">G1-7<br>CX-035 接線與 CX-014 限原用途續辦</td>
+<td data-label="清冊完成條件與限制">第二輪依實際提交與受限證據批核實作。</td>
+</tr>
+<tr id="R2-B-014">
+<th scope="row" data-label="編號與類別">R2-B-014<br>稽核必修</th>
+<td data-label="工作範圍及主題">G1<br>定點稽核的必修項目</td>
+<td data-label="清冊完成條件與限制">補 03 §3 第 2、8、10、11、12 項：證據、資源回收、範圍、文件編碼與用語。</td>
+</tr>
+<tr id="R2-B-015">
+<th scope="row" data-label="編號與類別">R2-B-015<br>實機</th>
+<td data-label="工作範圍及主題">G1-6<br>CX-025 營運復核、一次性找回邀請及接手讀回</td>
+<td data-label="清冊完成條件與限制">以核定營運身分完成同案交易並讀回唯一稽核及接手者。</td>
+</tr>
+<tr id="R2-B-016">
+<th scope="row" data-label="編號與類別">R2-B-016<br>暫定批核</th>
+<td data-label="工作範圍及主題">G3-3<br>服事排班一頁規格採 01B／GS-D11</td>
+<td data-label="清冊完成條件與限制">實作及驗收回執齊備後批核。</td>
+</tr>
+<tr id="R2-B-017">
+<th scope="row" data-label="編號與類別">R2-B-017<br>跨包實機</th>
+<td data-label="工作範圍及主題">G1-7<br>原審核與同通道宮格確認</td>
+<td data-label="清冊完成條件與限制">沿原決定驗 F9 與宮格確認。</td>
+</tr>
+<tr id="R2-B-018">
+<th scope="row" data-label="編號與類別">R2-B-018<br>維運交件</th>
+<td data-label="工作範圍及主題">G1-9<br>原站讀取建立稽核並核對寫入者</td>
+<td data-label="清冊完成條件與限制">用 GoodShepherd2Test 同站身分核對受權 audit／RetrieveAuditDetails，核對原 writer 與同案版本並提供受限回執。</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="appB3"><h2>附錄 B3　出席、關懷與祝福</h2>
+<p class="n">線 B 第二輪清冊　019–028　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 B3　出席、關懷與祝福"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-B-019">
+<th scope="row" data-label="編號與類別">R2-B-019<br>跨包實機</th>
+<td data-label="工作範圍及主題">G1-7<br>F8、原 F9、原 Channel 與 T01 手機</td>
+<td data-label="清冊完成條件與限制">本人明選、人工續辦同案簽章與宮格限時確認。</td>
+</tr>
+<tr id="R2-B-020">
+<th scope="row" data-label="編號與類別">R2-B-020<br>跨包實機</th>
+<td data-label="工作範圍及主題">G2-1<br>F6／F8 本人及代簽權威、手機 Reply</td>
+<td data-label="清冊完成條件與限制">同一受權使用者驗簽到經文及代簽。</td>
+</tr>
+<tr id="R2-B-021">
+<th scope="row" data-label="編號與類別">R2-B-021<br>手機</th>
+<td data-label="工作範圍及主題">G2-1<br>測試帳號實際開啟 T01 選單並簽到</td>
+<td data-label="清冊完成條件與限制">M3 手機驗收及受限回執。</td>
+</tr>
+<tr id="R2-B-022">
+<th scope="row" data-label="編號與類別">R2-B-022<br>外審</th>
+<td data-label="工作範圍及主題">G2-1<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">核對實際整合版的教會、出席鍵、Reply 與補登授權。</td>
+</tr>
+<tr id="R2-B-023">
+<th scope="row" data-label="編號與類別">R2-B-023<br>跨包實機</th>
+<td data-label="工作範圍及主題">G2-3<br>週報與出席事件、F4／F8 交易和 F5 收件人</td>
+<td data-label="清冊完成條件與限制">週一 06:00 以原事件驗自動建案與出席結案。</td>
+</tr>
+<tr id="R2-B-024">
+<th scope="row" data-label="編號與類別">R2-B-024<br>暫定批核</th>
+<td data-label="工作範圍及主題">G2-3<br>頻率下降窗口、回訪期限及第二階升級等待</td>
+<td data-label="清冊完成條件與限制">核定產品值並在 test Host 與作業快照讀回設定。</td>
+</tr>
+<tr id="R2-B-025">
+<th scope="row" data-label="編號與類別">R2-B-025<br>外審</th>
+<td data-label="工作範圍及主題">G2-3<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">複核實際 F4／F5、現在指派、並行轉移及出席結案。</td>
+</tr>
+<tr id="R2-B-026">
+<th scope="row" data-label="編號與類別">R2-B-026<br>跨包實機</th>
+<td data-label="工作範圍及主題">G2-4<br>本人同意、角色、卡片政策與 F4／F5</td>
+<td data-label="清冊完成條件與限制">03:00 規劃至手機派送與原鍵對帳。</td>
+</tr>
+<tr id="R2-B-027">
+<th scope="row" data-label="編號與類別">R2-B-027<br>外審</th>
+<td data-label="工作範圍及主題">G2-4<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">複核正式 F4、額度交易、政策與 F5 交付邊界。</td>
+</tr>
+<tr id="R2-B-028">
+<th scope="row" data-label="編號與類別">R2-B-028<br>暫定批核</th>
+<td data-label="工作範圍及主題">G2-4<br>七日窗口、單輪分頁上限、正式卡片及跨日權威原鍵對帳</td>
+<td data-label="清冊完成條件與限制">依實際租戶容量與配置核定，對帳須只查原 F5 識別。</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="appB4"><h2>附錄 B4　行事曆、排班與發票</h2>
+<p class="n">線 B 第二輪清冊　029–035　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 B4　行事曆、排班與發票"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-B-029">
+<th scope="row" data-label="編號與類別">R2-B-029<br>跨包實機</th>
+<td data-label="工作範圍及主題">G3-1<br>線 A 原事件、來源版本與 F4／F5 同 Channel</td>
+<td data-label="清冊完成條件與限制">M4 驗派送、停課、取消及手機回執。</td>
+</tr>
+<tr id="R2-B-030">
+<th scope="row" data-label="編號與類別">R2-B-030<br>外審</th>
+<td data-label="工作範圍及主題">G3-1<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">審原 Host 寫入者、原事件、撤權與重送。</td>
+</tr>
+<tr id="R2-B-031">
+<th scope="row" data-label="編號與類別">R2-B-031<br>跨包實機</th>
+<td data-label="工作範圍及主題">G3-3<br>原邀請、F4／F5、同 Channel 與手機</td>
+<td data-label="清冊完成條件與限制">M4 以授權身分驗發布、催覆與確認。</td>
+</tr>
+<tr id="R2-B-032">
+<th scope="row" data-label="編號與類別">R2-B-032<br>暫定批核</th>
+<td data-label="工作範圍及主題">G3-3<br>01B 一頁規格，短窗按原期間 3/7、6/7</td>
+<td data-label="清冊完成條件與限制">核定比例與 D-3、D-1 公開時刻。</td>
+</tr>
+<tr id="R2-B-033">
+<th scope="row" data-label="編號與類別">R2-B-033<br>外審</th>
+<td data-label="工作範圍及主題">G3-3<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">審實際同班次 CAS、Invite 受眾、派送未知及保留資料生命週期。</td>
+</tr>
+<tr id="R2-B-034">
+<th scope="row" data-label="編號與類別">R2-B-034<br>跨包實機</th>
+<td data-label="工作範圍及主題">G4-5<br>付款事件同交易、E0 及測試字軌</td>
+<td data-label="清冊完成條件與限制">原 EventId 投遞至共通帳本及測試平台回執。</td>
+</tr>
+<tr id="R2-B-035">
+<th scope="row" data-label="編號與類別">R2-B-035<br>外審</th>
+<td data-label="工作範圍及主題">G4-5<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">審 A 原出站事件、正式帳期 CAS 與共通發票原號。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">兩個不同的驗收終點</h3>
+<p class="p">排班要看到同一班次的接受結果、實際收件人及提醒時刻；發票則要追到付款事件、共通帳本與測試平台的原號回執。只看到排程已建立或一筆帳期已寫入，都不足以判定交付完成。</p>
+</section>
+<section id="appB5"><h2>附錄 B5　手冊與試營運</h2>
+<p class="n">線 B 第二輪清冊　036–039　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 B5　手冊與試營運"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-B-036">
+<th scope="row" data-label="編號與類別">R2-B-036<br>暫定批核</th>
+<td data-label="工作範圍及主題">G5-3<br>三份手冊的使用者核可與 M6 操作確認</td>
+<td data-label="清冊完成條件與限制">確認公布版本及實際操作；外部雙模型審查因供應商額度不足未完成。</td>
+</tr>
+<tr id="R2-B-037">
+<th scope="row" data-label="編號與類別">R2-B-037<br>維運交件</th>
+<td data-label="工作範圍及主題">G5-4<br>監控來源與保留作業組態</td>
+<td data-label="清冊完成條件與限制">依白名單指紋交付單欄位遷移，核對本站直接連線、入口 200／403、實際監控腳本、正式 F4 清冊及核定工作登記。未核項維持待清理。</td>
+</tr>
+<tr id="R2-B-038">
+<th scope="row" data-label="編號與類別">R2-B-038<br>跨包實機</th>
+<td data-label="工作範圍及主題">G5-4<br>父動作、同通道隔離與權限</td>
+<td data-label="清冊完成條件與限制">一小時內停用與清理並證明其他教會未受影響。</td>
+</tr>
+<tr id="R2-B-039">
+<th scope="row" data-label="編號與類別">R2-B-039<br>外審</th>
+<td data-label="工作範圍及主題">G5-4<br>外部審查待補</td>
+<td data-label="清冊完成條件與限制">審正式核定來源、代理信任邊界及保留工作的隔離。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">營運演練的驗收情境</h3>
+<p class="p">建議由營運人員依核定手冊操作，記下開始與結束時間。停用前先記錄目標教會與同一通道另一間教會的資料筆數、宮格、別名及配額。停用後，分別查驗應刪除的項目、仍須依法或依政策保留的項目，以及鄰戶不應改變的項目。</p>
+<p class="p">若只有首頁回應成功，尚不能判定監控有作用。應另核對允許與拒絕的來源、排程實際登記和執行紀錄；結案時附上一小時內的清理證明。測不到的計數標為未取得，不能填零。</p>
+<p class="n">依 R2-B-036 至 039 及 M6 第 4、5 步整理，屬建議驗收方式，非本輪實測結果。</p>
+</section>
+<section id="appC1"><h2>附錄 C1　資料結構、匯入與審查</h2>
+<p class="n">線 C 第二輪清冊　001–009　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 C1　資料結構、匯入與審查"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-C-001">
+<th scope="row" data-label="編號與類別">R2-C-001<br>實機</th>
+<td data-label="工作範圍及主題">G1-0b<br>另兩個測試組織的平台層同步</td>
+<td data-label="清冊完成條件與限制">各產品開工前以當次匯出同批只新增並讀回。</td>
+</tr>
+<tr id="R2-C-002">
+<th scope="row" data-label="編號與類別">R2-C-002<br>外審</th>
+<td data-label="工作範圍及主題">G1-0b<br>結構、D365 守門及發布外部安全審查</td>
+<td data-label="清冊完成條件與限制">完成外部審查及處理 Critical／High。</td>
+</tr>
+<tr id="R2-C-003">
+<th scope="row" data-label="編號與類別">R2-C-003<br>實機</th>
+<td data-label="工作範圍及主題">G1-0b<br>第二批發布原件缺檔、邀請入口</td>
+<td data-label="清冊完成條件與限制">後續核定窗口依原案補實際 Host、錯組織／教會、撤權與零寫證據；歷史缺檔保留。</td>
+</tr>
+<tr id="R2-C-004">
+<th scope="row" data-label="編號與類別">R2-C-004<br>手機</th>
+<td data-label="工作範圍及主題">G1-8<br>測試站 F5 真實通知送達及 LIFF 手機流程</td>
+<td data-label="清冊完成條件與限制">以核定測試帳號在同一教會與 Channel 驗前台、發送與收退資源。</td>
+</tr>
+<tr id="R2-C-005">
+<th scope="row" data-label="編號與類別">R2-C-005<br>實機</th>
+<td data-label="工作範圍及主題">G1-8<br>D365 9.1 的 1,001 子命令容量</td>
+<td data-label="清冊完成條件與限制">按核定範圍在同一測試教會驗證上限，以精確回收工具確認零殘留。</td>
+</tr>
+<tr id="R2-C-006">
+<th scope="row" data-label="編號與類別">R2-C-006<br>外審</th>
+<td data-label="工作範圍及主題">G1-8<br>匯入、教會隔離、F5 與 cleanup 外審</td>
+<td data-label="清冊完成條件與限制">完成外審及處理 Critical／High。</td>
+</tr>
+<tr id="R2-C-007">
+<th scope="row" data-label="編號與類別">R2-C-007<br>外審</th>
+<td data-label="工作範圍及主題">G2-0<br>新欄、回填、唯一鍵、XML 比對外審</td>
+<td data-label="清冊完成條件與限制">完成外審及處理 Critical／High。</td>
+</tr>
+<tr id="R2-C-008">
+<th scope="row" data-label="編號與類別">R2-C-008<br>實機</th>
+<td data-label="工作範圍及主題">G2-0／G2-2<br>逾期邊界與年度檢視</td>
+<td data-label="清冊完成條件與限制">先取得可執行具名 dotnet runner 的環境及 test-env-d365.lock；按既有 FetchXML 原件確認 RetrieveMultiple fault 根因後，再以 scoped LiveGS2 驗三種關懷狀態與本年祝福檢視，按本輪主鍵回收至基線。根因未確認前不重跑。</td>
+</tr>
+<tr id="R2-C-009">
+<th scope="row" data-label="編號與類別">R2-C-009<br>外審</th>
+<td data-label="工作範圍及主題">G1-2／M2<br>父動作、索引與回執</td>
+<td data-label="清冊完成條件與限制">完成共用實作審查及處理 Critical／High。</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="appC2"><h2>附錄 C2　測試站權限與備份</h2>
+<p class="n">線 C 第二輪清冊　010–016　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 C2　測試站權限與備份"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-C-010">
+<th scope="row" data-label="編號與類別">R2-C-010<br>外審</th>
+<td data-label="工作範圍及主題">G1-3<br>CX-033 三欄受控部署方案審查</td>
+<td data-label="清冊完成條件與限制">運用原檔備份、精確三欄、指紋與回復證據完成審查。</td>
+</tr>
+<tr id="R2-C-011">
+<th scope="row" data-label="編號與類別">R2-C-011<br>外審</th>
+<td data-label="工作範圍及主題">G1-5／G1-7<br>CX-024、CX-026、CR-B-005 共用變更審查</td>
+<td data-label="清冊完成條件與限制">審查交易、原意圖、條件拒絕與逐鍵回收。</td>
+</tr>
+<tr id="R2-C-012">
+<th scope="row" data-label="編號與類別">R2-C-012<br>維運交件</th>
+<td data-label="工作範圍及主題">G5-2／M2<br>測試組織與平台兩庫的同輪備份及回復</td>
+<td data-label="清冊完成條件與限制">維運提供同輪備份、時間、來源、SHA-256 及回復驗證。</td>
+</tr>
+<tr id="R2-C-013">
+<th scope="row" data-label="編號與類別">R2-C-013<br>維運交件</th>
+<td data-label="工作範圍及主題">M2<br>原站具名表讀寫權限</td>
+<td data-label="清冊完成條件與限制">維運交原程序對具名表的有效權限及證據。</td>
+</tr>
+<tr id="R2-C-014">
+<th scope="row" data-label="編號與類別">R2-C-014<br>維運交件</th>
+<td data-label="工作範圍及主題">M2<br>D365、SQL、LINE 同輪持鎖</td>
+<td data-label="清冊完成條件與限制">當輪具名鎖、起訖、釋放及維運交接可追溯。</td>
+</tr>
+<tr id="R2-C-015">
+<th scope="row" data-label="編號與類別">R2-C-015<br>維運交件</th>
+<td data-label="工作範圍及主題">M2<br>Hangfire 首寫前與清理後原件</td>
+<td data-label="清冊完成條件與限制">同部署同回合交 Enqueued、Processing、Scheduled 前後數值、來源及雜湊。</td>
+</tr>
+<tr id="R2-C-016">
+<th scope="row" data-label="編號與類別">R2-C-016<br>維運交件</th>
+<td data-label="工作範圍及主題">G1-5／M2<br>T01 核定 HTTPS QR 原圖、預覽及加好友映射</td>
+<td data-label="清冊完成條件與限制">兩圖匿名讀回並解碼同一 T01 映射。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">交件前的核對方式</h3>
+<p class="p">兩套測試資料庫是 goodshepherd20_MSCRM 與 GoodShepherd2Platform。除核對備份時間及雜湊，還要查驗回復結果。D365、SQL 和 LINE 三把鎖必須有同一回合的取得與釋放紀錄，不能把不同日的紀錄拼成同一次執行。</p>
+</section>
+<section id="appC3"><h2>附錄 C3　手機、基準與核定</h2>
+<p class="n">線 C 第二輪清冊　017–024　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 C3　手機、基準與核定"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-C-017">
+<th scope="row" data-label="編號與類別">R2-C-017<br>手機</th>
+<td data-label="工作範圍及主題">G1-5／G1-6／G1-7<br>同 T01 管理員身分與手機簽收</td>
+<td data-label="清冊完成條件與限制">第二輪安排使用者本人驗 G1-5、G1-6、G1-7，核對 F6 入口、同 T01 綁定及有效管理員。缺正式證據不得列為通過。</td>
+</tr>
+<tr id="R2-C-018">
+<th scope="row" data-label="編號與類別">R2-C-018<br>維運交件</th>
+<td data-label="工作範圍及主題">M2<br>g001–g049 歷史使用與基準教會</td>
+<td data-label="清冊完成條件與限制">維運交歷史覆蓋，確認從未使用後再以當輪讀回選碼。R2-C-033 到位後依 §6 以 F12 建立保留的彩排基準教會，載入範本會友、小組、課程與種子，驗證清理排除。</td>
+</tr>
+<tr id="R2-C-019">
+<th scope="row" data-label="編號與類別">R2-C-019<br>手機</th>
+<td data-label="工作範圍及主題">M2–M6<br>各彩排全部【手機】步驟與使用者最終判定</td>
+<td data-label="清冊完成條件與限制">依 03 §5、§7、§8 完成手機、缺陷重驗與判定。</td>
+</tr>
+<tr id="R2-C-020">
+<th scope="row" data-label="編號與類別">R2-C-020<br>稽核必修</th>
+<td data-label="工作範圍及主題">第一輪<br>線 C 各階段完整定點稽核</td>
+<td data-label="清冊完成條件與限制">依 03 與第二輪排程逐條複核。</td>
+</tr>
+<tr id="R2-C-021">
+<th scope="row" data-label="編號與類別">R2-C-021<br>外審</th>
+<td data-label="工作範圍及主題">CX-034<br>父動作、受限帳戶與交易清理</td>
+<td data-label="清冊完成條件與限制">驗共用實作，複驗正式角色、同交易、獨立權威時鐘和逐鍵清理，處理 Critical／High。</td>
+</tr>
+<tr id="R2-C-022">
+<th scope="row" data-label="編號與類別">R2-C-022<br>權威資料與實機</th>
+<td data-label="工作範圍及主題">G3-0／G3-4<br>021 假別逐列基準與各教會確認</td>
+<td data-label="清冊完成條件與限制">由教會逐列確認適用資格、版本生效日、最小單位、計日、證明、給薪及全勤組合；依當時有效法規確認版本後建立核准規則，並完成 G3-0 剩餘結構與讀回。</td>
+</tr>
+<tr id="R2-C-023">
+<th scope="row" data-label="編號與類別">R2-C-023<br>外審</th>
+<td data-label="工作範圍及主題">G4-0／G5-0<br>多產品隔離、帳務階段、匿名問卷與結構重播</td>
+<td data-label="清冊完成條件與限制">完成共用外審，核對正式已發布輸入及 XML 差分。</td>
+</tr>
+<tr id="R2-C-024">
+<th scope="row" data-label="編號與類別">R2-C-024<br>實機</th>
+<td data-label="工作範圍及主題">G2-2<br>歷史名冊、快照、週報及區長派送</td>
+<td data-label="清冊完成條件與限制">核對當週正式名冊、版本及原 List，完成有界持久路徑及快照，受權原案同交易；用兩回報與一未回報驗區長範圍、原投遞與回收。</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="appC4"><h2>附錄 C4　監控、事件及壓力</h2>
+<p class="n">線 C 第二輪清冊　025–029　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 C4　監控、事件及壓力"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-C-025">
+<th scope="row" data-label="編號與類別">R2-C-025<br>暫定批核</th>
+<td data-label="工作範圍及主題">CX-036／CX-034<br>D365 9.1 的 V2 GUID 字串傳輸</td>
+<td data-label="清冊完成條件與限制">同版 A 客戶端、正式組合根與專用權限、父子交易、權威時鐘讀回，再辦批核。</td>
+</tr>
+<tr id="R2-C-026">
+<th scope="row" data-label="編號與類別">R2-C-026<br>維運交件</th>
+<td data-label="工作範圍及主題">M2<br>執行中 F11 原始收據與對應取樣能力</td>
+<td data-label="清冊完成條件與限制">於同輪備份及首寫條件齊備後取兩個絕對值的前後 CSV、同主機 PID 與啟動時間。</td>
+</tr>
+<tr id="R2-C-027">
+<th scope="row" data-label="編號與類別">R2-C-027<br>維運交件／專項稽核</th>
+<td data-label="工作範圍及主題">CX-037<br>舊環境殘留與 LINE、銀行沙箱對帳（11:15:35–11:16:15）</td>
+<td data-label="清冊完成條件與限制">維運限原測試識別核對測試費用、中繼工作、臨時乙教會與奉獻類別、語系／範本與付款 profile 覆寫還原，並依原測試 Channel 與原沙箱商戶核對同日台北時段。保全 03 §2 事件專項稽核書面版。</td>
+</tr>
+<tr id="R2-C-028">
+<th scope="row" data-label="編號與類別">R2-C-028<br>實機</th>
+<td data-label="工作範圍及主題">G5-1／M6<br>現場壓力、同通道與資源首末數據</td>
+<td data-label="清冊完成條件與限制">L2 以本機主機、核定測試 D365、假 LINE 驗 g050–g069，L3 核對同 T01 的兩間有效測試教會。先封存 F12 精確清冊，操作後逐鍵回收，並比較佇列、連線、計時器、Hangfire、名額、宮格與 D365 筆數。</td>
+</tr>
+<tr id="R2-C-029">
+<th scope="row" data-label="編號與類別">R2-C-029<br>實機</th>
+<td data-label="工作範圍及主題">G5-2<br>原 12 項歸屬與問卷三表唯讀統計</td>
+<td data-label="清冊完成條件與限制">取得測試組織可用連線後，在唯讀範圍重跑一次；需確認根教會唯一、三問卷表覆蓋、其餘路徑只依已發布精確關聯，兩輪結果一致。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">如何讀取資源基線</h3>
+<p class="p">記錄同一部署在首筆寫入前與最後一筆清理後的實際計數。HTTP 200 只能證明入口有回應；測不到的連線、佇列或工作量仍須標示未取得。除了目標教會的清單，也要保留另一間教會未被更動的比較結果。</p>
+</section>
+<section id="appC5"><h2>附錄 C5　帳務與受控交易</h2>
+<p class="n">線 C 第二輪清冊　030–033　本表各筆均未結案。</p>
+<div class="scroll"><table class="appendix" aria-label="附錄 C5　帳務與受控交易"><colgroup><col style="width:21%"><col style="width:27%"><col style="width:52%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="編號與類別">編號與類別</th>
+<th scope="col" data-label="工作範圍及主題">工作範圍及主題</th>
+<th scope="col" data-label="清冊完成條件與限制">清冊完成條件與限制</th>
+</tr>
+</thead><tbody>
+<tr id="R2-C-030">
+<th scope="row" data-label="編號與類別">R2-C-030<br>權威資料／實機</th>
+<td data-label="工作範圍及主題">M4 步驟 10<br>同張請假單的 24、48、72 小時簽核</td>
+<td data-label="清冊完成條件與限制">以同一原請假案、同一 F4 排程與 F9 版本取得逐時點權威讀回，確認待決、不扣額、撤權與排空。</td>
+</tr>
+<tr id="R2-C-031">
+<th scope="row" data-label="編號與類別">R2-C-031<br>實機</th>
+<td data-label="工作範圍及主題">G4-3／G4-4／M5／M6<br>同日用量、帳本、營運畫面及帳期基線</td>
+<td data-label="清冊完成條件與限制">同輪以測試教會、T01／沙箱及權威資料來源完成可核對回執與資源前後基線；不得連正式組織或執行真實扣款。</td>
+</tr>
+<tr id="R2-C-032">
+<th scope="row" data-label="編號與類別">R2-C-032<br>維運唯讀對帳</th>
+<td data-label="工作範圍及主題">STOP-002<br>12/12 09:01–09:13 三組織刪除、未覆蓋資料與當日推播量</td>
+<td data-label="清冊完成條件與限制">維運僅按原時段、組織及測試 Channel 補可驗證的記錄。兩筆已觀測異動另沿原單處置，保留原主鍵、修改者、RowVersion 與可信欄位前值，原動作不重播。</td>
+</tr>
+<tr id="R2-C-033">
+<th scope="row" data-label="編號與類別">R2-C-033<br>維運交件</th>
+<td data-label="工作範圍及主題">F12／G1-5<br>父動作尚未註冊，維持關閉</td>
+<td data-label="清冊完成條件與限制">前置全齊後線 C 配合維運 4–8 小時，核實能力、V2 wire、五父 API 圖、Published 回應、身分與 metadata、管線權限與交易六項現場證據，含五動詞允許／拒絕及回滾零殘留，任一不通過不得啟用。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">F12 首次註冊的估時前提</h3>
+<p class="p">原估時分為錨點寫入 4–6 小時、安裝驗證 2–4 小時、可信取樣 4–6 小時、受控註冊與回滾工具 6–8 小時，以及現場驗證 4–8 小時。最後一項不能代表全部工時。維運交付獨立時間協定、高水位、受控身分及存取權限的時間未定。</p>
+<p class="n">來源：《GS2-第一輪結案》優先前置。這些是前置齊備後的工作估算，不是交付日期。</p>
+</section>
+<section id="terms"><h2>附錄 D　跨線術語與驗收紀錄</h2>
+<p class="p">閱讀第二輪清冊時，先找工作包，再沿原案找服務紀錄。以下說明各詞在這份報告中的用途，方便業務人員與技術人員用同一份資料核對。</p>
+<div class="scroll"><table class="plain" aria-label="附錄 D　跨線術語與驗收紀錄"><colgroup><col style="width:26%"><col style="width:74%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="用語">用語</th>
+<th scope="col" data-label="在本案中如何判讀">在本案中如何判讀</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="用語">D365、LiveGS2</th>
+<td data-label="在本案中如何判讀">D365 指 Dynamics 365。LiveGS2 是對核定測試組織執行的實機情境，不等於使用者在手機完成操作。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">T00、T01、LIFF</th>
+<td data-label="在本案中如何判讀">T00 用於申請開通，T01 用於教會測試情境。LIFF 是使用者在 LINE 中開啟的操作頁面。通道、教會與實際使用者須互相對應。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">原案與權威來源</th>
+<td data-label="在本案中如何判讀">原案是第一次建立的真實業務紀錄。權威來源指有權確認其狀態的系統，例如銀行的原單查詢結果，不能用畫面或暫存值取代。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">F3、F4、F5</th>
+<td data-label="在本案中如何判讀">清冊分別用於名額配發、背景作業排程與訊息派送。排程成功表示工作已登記，還要查派送紀錄才能判斷是否送達。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">F8、F9、F10</th>
+<td data-label="在本案中如何判讀">依序涉及權限、審核與付款。查回同一案的授權、簽章、訂單及交易結果，才能判斷是否由正確的人完成正確的操作。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">F11、F12</th>
+<td data-label="在本案中如何判讀">F11 記錄主機運作與資源數據。F12 用於受控建立及回收測試資料；父動作須由受控身分執行，並具備交易回滾證據。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">重送、原鍵、版本</th>
+<td data-label="在本案中如何判讀">相同業務事件重送應取得原結果，不能重複寫入。資料列版本用來辨識是否已被別人更新，不能用姓名或電話代替主鍵。</td>
+</tr>
+<tr>
+<th scope="row" data-label="用語">D12、E0</th>
+<td data-label="在本案中如何判讀">D12 是轉正式前必須另取的書面核准。E0 是電子發票測試所需前置，與測試字軌及平台回執分列，不是正式開票授權。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">建議每筆驗收最少保留的資訊</h3>
+<p class="p">記錄原編號、工作包、版本、測試環境、開始與結束時間、預期與實際結果、去識別後的回執位置、清理前後差異，以及判定者與日期。若有差異，註明是否需要補測，並保留原結果。</p>
+<p class="n">依據：實作計畫 01、03 §5–8、M2–M6 報告及三線清冊。</p>
+</section>
+<section id="sources"><h2>附錄 E　證據索引與複核方法</h2>
+<p class="p">資料以 2026 年 12 月 16 日 12:44 前的結案紀錄為界。編製時核對既有原件，沒有重跑產品實機、變更原清單或連線正式系統。</p>
+<h3 class="h">先確認版本，再找原件</h3>
+<p class="p">程式驗證：554d8ecd27f1414e2bc03a3a6f3f538201fe9ae5。<br>結案文件：020ce76b333c377afbac937fb9b50ea7d46c980b。</p>
+<div class="scroll"><table class="plain" aria-label="附錄 E　證據索引與複核方法"><colgroup><col style="width:26%"><col style="width:74%"></colgroup><thead>
+<tr>
+<th scope="col" data-label="查核問題">查核問題</th>
+<th scope="col" data-label="來源與定位方式">來源與定位方式</th>
+</tr>
+</thead><tbody>
+<tr>
+<th scope="row" data-label="查核問題">哪些包可以結案？</th>
+<td data-label="來源與定位方式">實作計畫 1.0 的 00、01、01A 至 01C、02 §4、03 §5–8、補充 05 §2、§4、§8、§10 與 90。逐包沿 wp-reports 下《GS2-第一輪結案》的工作包編號，查同列分包報告和負責線進度。</td>
+</tr>
+<tr>
+<th scope="row" data-label="查核問題">彩排證據可否相加？</th>
+<td data-label="來源與定位方式">查 GS2-M2 至 M6 各場彩排報告及 M3／M4 聯合缺陷紀錄。用 m6/summary.json 區分場次和框架；21 組、25 份 TRX。結構重播另見 replay.json。</td>
+</tr>
+<tr>
+<th scope="row" data-label="查核問題">誰負責補驗？</th>
+<td data-label="來源與定位方式">協作目錄 lanes/gs2 的三份「第二輪待補-線X.md」。依原編號查缺項、第一輪現況、完成條件及來源。移交不等於原清冊已銷案。</td>
+</tr>
+<tr>
+<th scope="row" data-label="查核問題">原件是否相符？</th>
+<td data-label="來源與定位方式">存證批次 c-guard-1216-1153。核對 gate.json 首跑 32 份及補跑 1 份、彩排 25 份 TRX 的摘要雜湊與通過、失敗計數。另比對兩個方案和一份結構資料，未取代資料庫回復驗證。</td>
+</tr>
+</tbody></table></div>
+<h3 class="h">SHA-256 指紋</h3>
+<p class="n">全方案 gate.json<br>245CF7B7B71ECEDB0BB54DF7435C29C156B6B2AFD8ABE030E179CC02164AF3FE</p>
+<p class="n">彩排 m6/summary.json<br>A5D9A7B7E13E7ED1FB3C87B52F3BB4C319C1FFC2D843960F1625727C624E2903</p>
+<p class="n">結案 GS2-第一輪結案.md<br>068F41300F7A8187583D8439D1C033F2189ACF37B9404E693A10338D6407B72A</p>
+<p class="n">final-readback.json 於 12:43:58 記錄結案本機與遠端版本一致。指紋證明檔案與所核對的回執相符，不代表使用者已簽收或外部安全審查已通過。</p>
+</section>
+</main></div><a href="#summary" class="up">回到摘要</a></body></html>
