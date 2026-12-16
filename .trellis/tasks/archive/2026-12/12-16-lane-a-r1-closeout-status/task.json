@@ -15,12 +15,12 @@
   "branch": "codex/gs2-a-annual-1214",
   "base_branch": "codex/gs2-a-annual-1214",
   "worktree_path": null,
-  "commit": "待提交",
+  "commit": "20d7eecec326442d9305b0b0683a98480a8202e0",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "R2-A-015／027／034 核對完成，90、線A進度 JS 與 G1-3／G4-1 報告同步；進度頁測試 28/28、文件守門 3586/0、JS 語法、位元組與差異檢查通過。owner 提交與推送後於協作紀錄通知線 C 整合，不操作整合分支或鎖。M5 的 90 狀態維持待判定，外部雙模型審查未完成。",
+  "notes": "主結案提交 20d7eecec326442d9305b0b0683a98480a8202e0 已推送至 origin/codex/gs2-a-annual-1214 並讀回相同 SHA。結案狀態、第二輪分類、90、進度 JS、報告與協作通知已核對。M5 90 維持待判定；外部雙模型審查未完成。線 C 統一負責整合。",
   "meta": {}
 }
