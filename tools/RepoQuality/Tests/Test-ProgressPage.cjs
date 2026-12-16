@@ -543,3 +543,4 @@ test('Empty notices hide their region and unknown severity cannot inject markup'
 
 // 保留封存頁全部歷史斷言，並讓固定入口執行封存 3.5 契約。
 require('./Test-ProgressPage34.cjs');
+require('./Test-GS2RehearsalProgress.cjs');

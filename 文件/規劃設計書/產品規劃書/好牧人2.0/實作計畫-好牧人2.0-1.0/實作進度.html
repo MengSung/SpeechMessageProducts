@@ -2,7 +2,7 @@
 <!--
 檔案整體說明
 目的與定位：好牧人 2.0 實作計畫 1.0 的進度總覽頁，給使用者看三條線（三個 Codex 對話框）做到哪裡、哪一包超過最晚時點、哪些事在等使用者，以及稽核與彩排排在哪一天。
-主要功能與流程：讀取同資料夾的「實作進度資料-線A.js」「實作進度資料-線B.js」「實作進度資料-線C.js」（每包寫驗收報告時由各線更新），以及本機 C:\ProgramData\SpeechMessage\lanes\gs2\live-A.js、live-B.js、live-C.js（由 %USERPROFILE%\.speechmessage\Update-GS2LiveProgress.ps1 產生的即時資料；產生器由 Claude 在開工當天建立，之前不存在）。依序顯示：開工前的草稿提示、三條線的工作燈號（點進各線頁看細節）、需要使用者處理的事（需要你協助中待處理的「要停」「要你決定」「要你做」，與手機驗收中還沒回覆的步驟）、六個數字、W1–W17 計畫時程圖（依 00 §3，以工作天為格，放假日加灰、緩衝週加斜線、今天畫紅線，稽核與彩排另列一行）、36 列工作包表（超過計畫最晚時點仍未完成的標「已過最晚」）、M2–M6 彩排結果、待補清單與三線合併的進度紀錄。依 00 §2 第 14 條換手的包，原線資料檔寫「已移交（線 X）」，本頁改讀接手線的資料並標示「B→C」。資料檔缺少、狀態值或彩排結果不合規、移交後接手線沒有該包時，在頁首顯示紅色警告。
+主要功能與流程：讀取同資料夾的「實作進度資料-線A.js」「實作進度資料-線B.js」「實作進度資料-線C.js」及「實作進度資料-彩排.js」（工作包由各線維護，彩排資料由線 A 維護），以及本機 C:\ProgramData\SpeechMessage\lanes\gs2\live-A.js、live-B.js、live-C.js（由 %USERPROFILE%\.speechmessage\Update-GS2LiveProgress.ps1 產生的即時資料；產生器由 Claude 在開工當天建立，之前不存在）。依序顯示：開工前的草稿提示、三條線的工作燈號（點進各線頁看細節）、需要使用者處理的事（需要你協助中待處理的「要停」「要你決定」「要你做」，與手機驗收中還沒回覆的步驟）、六個數字、W1–W17 計畫時程圖（依 00 §3，以工作天為格，放假日加灰、緩衝週加斜線、今天畫紅線，稽核與彩排另列一行）、36 列工作包表（超過計畫最晚時點仍未完成的標「已過最晚」）、M2–M6 彩排結果與明細連結、待補清單與三線合併的進度紀錄。彩排只讀新資料；只有新檔不存在且載入失敗時才回退線 C 舊 rehearsals，並標示「舊資料（12/09 先行取證）」。新檔存在但格式不合法時只顯示警告，不讀舊資料。依 00 §2 第 14 條換手的包，原線資料檔寫「已移交（線 X）」，本頁改讀接手線的資料並標示「B→C」。工作包資料缺少、狀態值或彩排結果不合規、移交後接手線沒有該包時，在頁首顯示紅色警告。
 使用邊界與維護：本頁版面固定，三條線都不改，只改各自的資料檔（02 §2 第 5 步）。計畫週次、放假日與彩排日期取自 00 §3 與 03 §2，改計畫（補充檔經使用者核准）時才由 Claude 改本頁。本頁只讀、不寫任何檔、不連網，每 60 秒自動重新整理；即時資料不存在或過舊時只在該區提示，不影響以資料檔為準的工作包狀態。資料檔與即時資料的所有文字一律跳脫後才放進頁面；即時資料中的 Codex 說明已由產生器截短並遮罩疑似金鑰的字串。
 -->
 <html lang="zh-Hant-TW">
@@ -73,13 +73,14 @@ small{color:var(--mute)}
   <section><h2>計畫時程（W1＝2026-12-14；每格一個工作天）</h2><div class="gantt"><div class="gin" id="gantt"></div></div>
     <div class="legend">顏色：<i style="background:var(--gray)"></i>未開始<i style="background:var(--blue)"></i>進行中<i style="background:var(--amber)"></i>實機待補（已接 D365）<i style="background:var(--blue)"></i>實機待補（資料端未接）<i style="background:#3f8f6b"></i>完成（自動測試）<i style="background:var(--green)"></i>完成（實機）<i style="background:var(--purple)"></i>縮減<i style="background:#e3e8ee"></i>放假<i style="background:#f5eedc"></i>緩衝週<i style="background:var(--red);width:3px"></i>今天。週次是「最晚」時點，依賴完成就可以提早。</div></section>
   <section><h2>工作包（36 列）</h2><table><thead><tr><th>工作包</th><th>名稱</th><th>線</th><th>計畫週次（最晚）</th><th>狀態</th><th>開始</th><th>完成</th><th>提交</th><th>待補</th><th>報告</th></tr></thead><tbody id="pkgs"></tbody></table></section>
-  <section><h2>彩排（由線 C 主持，使用者做最後判定）</h2><table><thead><tr><th>彩排</th><th>內容</th><th>預定</th><th>結果</th><th>缺陷（阻擋／一般）</th><th>報告</th></tr></thead><tbody id="rh"></tbody></table><p><small>稽核結果記在 90 §4 與協作資料夾的「稽核」子資料夾；稽核指示見各線頁。</small></p></section>
+  <section><h2>彩排（M2／M6 線 C；M3／M4 線 B；M5 線 A；使用者做最後判定）</h2><table><thead><tr><th>彩排</th><th>內容</th><th>負責線</th><th>預定</th><th>第一輪模擬</th><th>結果</th><th>缺陷（阻擋／一般）</th><th>報告與明細</th></tr></thead><tbody id="rh"></tbody></table><p><small id="rehearsal-source-note">「先行取證」與第一輪模擬時間分開列示。明細依各場彩排腳本逐步追溯至回執；稽核結果記在 90 §4 與協作資料夾的「稽核」子資料夾。</small> <a href="實作進度-彩排.html">查看 M2–M6 逐步證據</a></p></section>
   <section><h2>待補</h2><ul class="log" id="pending"></ul></section>
   <section><h2>進度紀錄（三條線合併，新的在上面）</h2><ul class="log" id="log"></ul></section>
 </main>
 <script>document.write('<script src="實作進度資料-線A.js?t=' + Date.now() + '"><\/script>');</script>
 <script>document.write('<script src="實作進度資料-線B.js?t=' + Date.now() + '"><\/script>');</script>
 <script>document.write('<script src="實作進度資料-線C.js?t=' + Date.now() + '"><\/script>');</script>
+<script>window.GS2_REHEARSAL_SOURCE_MISSING = false; document.write('<script src="實作進度資料-彩排.js?t=' + Date.now() + '" onerror="window.GS2_REHEARSAL_SOURCE_MISSING=true"><\/script>');</script>
 <script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes/gs2/live-A.js?t=' + Date.now() + '"><\/script>');</script>
 <script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes/gs2/live-B.js?t=' + Date.now() + '"><\/script>');</script>
 <script>document.write('<script src="file:///C:/ProgramData/SpeechMessage/lanes/gs2/live-C.js?t=' + Date.now() + '"><\/script>');</script>
@@ -223,15 +224,38 @@ small{color:var(--mute)}
   });
   document.getElementById('cards').innerHTML = cards;
 
-  /* 彩排：讀線 C 資料檔的 rehearsals；結果只用 90 §3 的五種值。 */
+  /* 彩排摘要唯一來源是線 A 的彩排資料。舊 rehearsals 僅在新檔載入失敗時備援。 */
   var RH_OK = ['未開始', '進行中', '待判定', '不通過（修缺陷中）', '通過'];
-  var rhData = (data.C && data.C.rehearsals) || {};
-  if (data.C && !data.C.rehearsals) warn.push('線 C 資料檔沒有 rehearsals（彩排結果）。');
+  var rehearsalData = window.GS2_REHEARSAL_PROGRESS;
+  var rehearsalRows = rehearsalData && Array.isArray(rehearsalData.rehearsals) && typeof rehearsalData.summaryFields === 'function' ? rehearsalData.rehearsals : null;
+  var rehearsalSourceNote = document.getElementById('rehearsal-source-note');
+  if (!rehearsalRows && window.GS2_REHEARSAL_SOURCE_MISSING === true) {
+    var legacy = data.C && data.C.rehearsals;
+    if (legacy) {
+      if (rehearsalSourceNote) rehearsalSourceNote.textContent = '舊資料（12/09 先行取證）。新資料檔不存在，以下摘要來自線 C 舊 rehearsals；逐步明細請開啟新明細頁查看。';
+      rehearsalRows = REHEARSALS.map(function (r) {
+        var old = legacy[r[0]] || {};
+        return { id: r[0], title: r[1], ownerLane: ({ M2: '線 C', M3: '線 B', M4: '線 B', M5: '線 A', M6: '線 C' })[r[0]], result: old.result, firstRoundSimulationAt: '未找到證據', preliminaryEvidenceAt: old.date || '未找到證據', blockingDefects: old.defects || '未找到證據', ordinaryDefects: '未找到證據', defectFile: '未找到證據', reportPath: old.report || '未找到證據' };
+      });
+    }
+  }
+  if (!rehearsalRows) {
+    warn.push(window.GS2_REHEARSAL_SOURCE_MISSING === true ? '彩排新資料檔不存在，且線 C 舊 rehearsals 無法讀取。' : '彩排新資料已載入但格式不合法，未使用舊資料備援。');
+    rehearsalRows = [];
+  }
+  var rehearsalById = {};
+  rehearsalRows.forEach(function (x) { if (x && x.id) rehearsalById[x.id] = x; });
   document.getElementById('rh').innerHTML = REHEARSALS.map(function (r) {
-    var x = rhData[r[0]] || { result: '未開始' };
-    if (RH_OK.indexOf(x.result) < 0) warn.push(r[0] + ' 的彩排結果「' + x.result + '」不是 90 §3 允許的值。');
-    var c = x.result === '通過' ? 'var(--green)' : x.result === '不通過（修缺陷中）' ? 'var(--red)' : x.result === '待判定' ? 'var(--amber)' : x.result === '進行中' ? 'var(--blue)' : 'var(--gray)';
-    return '<tr><td><b>' + esc(r[0]) + '</b></td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + (x.date ? '<br><small>實際：' + esc(x.date) + '</small>' : '') + '</td><td><span class="pill" style="background:' + c + '">' + esc(x.result) + '</span></td><td>' + esc(x.defects) + '</td><td><small>' + esc(x.report) + '</small></td></tr>';
+    var x = rehearsalById[r[0]];
+    if (!x) return '<tr><td><b>' + esc(r[0]) + '</b></td><td colspan="7">彩排資料缺漏，請檢查資料檔。</td></tr>';
+    var summary = rehearsalData && typeof rehearsalData.summaryFields === 'function' ? rehearsalData.summaryFields(x) : x;
+    if (RH_OK.indexOf(summary.result) < 0) warn.push(r[0] + ' 的彩排結果「' + summary.result + '」不是 90 §3 允許的值。');
+    var c = summary.result === '通過' ? 'var(--green)' : summary.result === '不通過（修缺陷中）' ? 'var(--red)' : summary.result === '待判定' ? 'var(--amber)' : summary.result === '進行中' ? 'var(--blue)' : 'var(--gray)';
+    var defects = '阻擋：' + summary.blockingDefects + '；一般：' + summary.ordinaryDefects;
+    var date = esc(summary.firstRoundSimulationAt || '未找到證據');
+    if (summary.preliminaryEvidenceAt && summary.preliminaryEvidenceAt !== '未找到證據') date += '<br><small>先行取證：' + esc(summary.preliminaryEvidenceAt) + '</small>';
+    var report = '<small>' + esc(summary.reportPath) + '</small><br><a href="實作進度-彩排.html#' + esc(x.id) + '">逐步明細</a>';
+    return '<tr><td><b>' + esc(x.id) + '</b></td><td>' + esc(x.title) + '</td><td>' + esc(summary.ownerLane) + '</td><td>' + esc(r[2]) + '</td><td>' + date + '</td><td><span class="pill" style="background:' + c + '">' + esc(summary.result) + '</span></td><td>' + esc(defects) + (summary.defectFile ? '<br><small>' + esc(summary.defectFile) + '</small>' : '') + '</td><td>' + report + '</td></tr>';
   }).join('');
 
   var logs = [];
