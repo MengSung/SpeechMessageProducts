@@ -112,3 +112,7 @@ F12 缺項與責任／工時已於需要你協助.md 2026-12-16 08:52 列明；F
 
 更新：2026-12-16 09:50 Asia/Taipei (UTC+08:00)｜A 彩排資料頁整合及 M6 依賴重核
 線 A 彩排資料頁已整合於 `92f2a1a42250af3cb07a1346cd323fb3d239d96c`，進度頁與資料 renderer 測試均通過。線 B M3 最新 09:41:11 LiveGS2 寫入 10 筆後，正式週查詢漏回本輪 10 列，失敗；已清理本輪 Contact、讀回零殘留，g280 租戶保留，B 寫入窗口仍開啟。該 M3 回合基底為舊 SHA `520f20402e8c23a81a2457548c52ab54d8bc940f`，M3 未完成、M4 未開始且尚無本整合 SHA owner 報告。M6 未在 `92f2a1a42250af3cb07a1346cd323fb3d239d96c` 執行，等 M3／M4 owner 報告齊備後再跑同版 M2–M5 及 M6。完整回執 `wp-reports/GS2-M6-彩排報告.md`。
+
+
+更新：2026-12-16 09:58 Asia/Taipei (UTC+08:00)｜目前整合 SHA F12 離線定向複驗
+F12Parent Deployment 95 通過／14 略過／0 失敗，Platform 301／301，Windows clock 10／10；14 略過明確不算通過。三份 TRX 路徑與 SHA-256 已登記於 F12 缺口報告。安全入口排除全部 Live 類別，本輪未連 D365、未註冊或寫入。獨立 clock writer、runtime collector、專用 register／verify／rollback CLI 與六項首次註冊證據未完成，apply 維持關閉。第一輪未結案。

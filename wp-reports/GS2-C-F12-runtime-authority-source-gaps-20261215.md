@@ -92,3 +92,16 @@ F12 父 Action 仍未註冊或啟用。可信 runtime evidence collector、獨�
 | 六項現場閘門、五動詞 caller allow／deny、交易 rollback 及零殘留 | 線 C 執行，維運提供 writer／服務觀察；測試帳號由使用者已建立 | 前置全齊後 4–8 小時 | 歷史 9.1 capability、V2 wire replay、五父 API 精確圖、Published response shape、identity／metadata、pipeline／privilege／transaction 逐項留實機證據；任一失敗即回滾且獨立讀回零殘留。這些證據目前未完成，不以離線測試或 skipped 閘門替代。 |
 
 這些工時是依賴明確的條件式估算，未把維運尚未找到的獨立權威來源當作已到位。F12 父 Action 仍未註冊／未啟用，apply 保持關閉。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-16 09:58 Asia/Taipei (UTC+08:00)｜整合 SHA F12 離線定向複驗
+
+在線 C／整合 SHA `c25a056af17e4d36d5b3aea2d7720ce567c52330` 使用共同安全啟動器 `Invoke-Gs2ProjectTest.ps1` 串行執行 F12 定向 Release 測試；有效篩選排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2 及 Live，沒有 SDK 實機連線或 D365 寫入。
+
+| 測試範圍 | 結果 | TRX 完整路徑 | SHA-256 |
+| --- | ---: | --- | --- |
+| Deployment F12Parent | 95 通過、14 略過、0 失敗（109） | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12parent-c25a056-20261216\tests_net10.0_20261216095649.trx` | `29633B85AA023E5C7B7AA0B0ACF4D7369B212E0DB53426A10A8FA8A2656AB8E1` |
+| Platform F12 | 301／301 通過 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-platform-c25a056-20261216\tests_net48_20261216095700.trx` | `9C081CC7A8FC8553A42BE16EB0F5632FA0CE6A0272B0E178D20FBB6721DF6063` |
+| Windows clock F12 | 10／10 通過；為 Platform 301 測試中的子集合，不另加總 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12-clock-c25a056-20261216\tests_net48_20261216095707.trx` | `A612BCAAEE2EA6DB7CE6BE20038555CA209136D43928192319ED995AC8484F11` |
+
+Deployment F12Parent 的 14 個環境證據閘門維持略過，不計通過；它們需要可信獨立時鐘來源、伺服器現場身份／metadata／權限與交易證據。最初 Windows PowerShell 5.1 invocation 在 `#requires PowerShell 7` 檢查前置被拒，未啟動測試；改由 `pwsh.exe` 呼叫同一安全入口後完成以上回合。這輪測試不能證明獨立 clock writer、高水位、runtime collector、受控 register／verify／rollback CLI 或六項首次註冊實機證據已完成。父 Action 仍未註冊／未啟用，apply 維持關閉；外部雙模型審查因供應商額度不足未完成。
