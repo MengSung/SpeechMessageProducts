@@ -119,3 +119,12 @@ F12 仍缺獨立時鐘 writer／受控身分與高水位、可信 runtime eviden
 線 B 09:38 回報 M3 步驟 1 再跑仍在 webhook envelope 階段拒絕無效 Channel 識別，未呼叫簽到 handler，10 筆本輪合成 Contact 已刪除並讀回零殘留，資源計數前後皆為 0。g280 尚保留待成功後 cleanup；線 B 只重跑此失敗案例並改用合法數字 Channel。失敗 TRX：`D:\Codex工作副本\gs2-lane-b\artifacts\gs2\m3m4-live-520f2040\m3-step-1-rerun3\tests_net10.0_20261216093809.trx`，SHA-256 `8B791BF1128A3AD0C88F890ACDE44FBE6BD4CE7E95E86C8CCBB31E480B2BB18`；精確清理讀回：`C:\ProgramData\SpeechMessage\evidence\gs2\M3\attendance-live-e2ed3a4c798f40f9bb968d10425470ec\readback.json`。完整 owner 報告：`D:\Codex工作副本\gs2-lane-b\wp-reports\GS2-M3-彩排報告.md`。
 
 該失敗不構成 M3 完成，M4 同一整合 SHA owner 報告仍未到齊；整合 SHA `fcea9ddffb3ddfa3399504faf186c3b454fd8375` 的 M6 依舊待辦，未把舊 SHA 5／5 誤列為本輪結果。
+
+
+## 2026-12-16 09:50 Asia/Taipei (UTC+08:00)｜線 A 彩排進度整合後 M6／M3 前置更新
+
+本次整合 SHA `92f2a1a42250af3cb07a1346cd323fb3d239d96c` 含線 A 彩排資料頁與測試；M2 工作包程式未變，M2 步驟 4／8／11 的 16／16 離線回執仍是先前具名 SHA `4ccacc67a93df3c55a1bc7179c835c5a6c976f95`。本 SHA 的 M2–M5 整輪及 M6 尚未重跑。
+
+線 B 09:50 更新 M3 步驟 1：09:41:11 完整 Host LiveGS2 建立並讀回 10 個 g280 合成 Contact，正式簽到寫 10 筆、重送 2 次；正式 `IAttendanceQuery.ReadWeekAsync` 沒讀回本輪 10 筆，測項失敗。失敗後以 deterministic 週列鍵精確清理，週列刪除 0、Contact 刪除 10，cleanup readback 通過，4 項資源指標首末皆 0。g280 租戶仍保留，線 B 的 D365 寫入窗口截至 09:50 仍開啟。
+
+該回合執行基底是 `520f20402e8c23a81a2457548c52ab54d8bc940f`，並非本整合 SHA。TRX：`D:\Codex工作副本\gs2-lane-b\artifacts\gs2\m3m4-live-520f2040\m3-step-1-rerun4\tests_net10.0_20261216094112.trx`，SHA-256 `F310C47102A0C180F133EE84B7665B0E8CB6F72C986E6665AFFFC9F6CA70C5F4`。讀回：`C:\ProgramData\SpeechMessage\evidence\gs2\M3\attendance-live-1cf233a06b114f10a7b7f9ba9e2fcce7\readback.json`，SHA-256 `E41EF9D925AFFC2B9F8A14CC58B91BF9CB623EF874AA7DEF94027AE2099378C2`。owner 報告：`D:\Codex工作副本\gs2-lane-b\wp-reports\GS2-M3-彩排報告.md`。M3 尚未完成，M4 尚未開始／未提供本 SHA owner 報告，因此仍不啟動 M6 結案回合。
