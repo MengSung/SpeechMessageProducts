@@ -95,3 +95,12 @@ goodshepherd20 Deployment CLI `verify`：phase 10、phase 12-platform、phase 13
 
 2026-12-16 09:28 Asia/Taipei (UTC+08:00)｜最新遠端進度回執
 線 C 狀態與彩排報告提交 `70ce040b016f46098f6da3bf38f1084707e47117` 已再次依 02 §5.2 快轉整合並推送；遠端、共享 HEAD 與線 C 本機 HEAD 讀回相符，共享樹乾淨。結案鎖保留。已通知 A、B M2 步驟 4／8／11 同 SHA 離線 16／16 與全方案摘要，請 B 補 M3／M4 owner 同 SHA 回執。M6 待報告到齊後重跑，第一輪未結案。
+
+
+更新：2026-12-16 09:35 Asia/Taipei (UTC+08:00)｜整合、M2／M6 與 F12 前置
+目前整合遠端、共享工作樹及線 C HEAD 均為 `fcea9ddffb3ddfa3399504faf186c3b454fd8375`；共享樹乾淨，結案鎖依裁示保留。M2 步驟 4／8／11 在 `4ccacc67a93df3c55a1bc7179c835c5a6c976f95` 離線 16／16；後續至目前 SHA 僅有任務／狀態文件差異，沒有產品程式或測試差異。線 B 的 M3 owner 報告仍未完成：最新 09:28 Host 初始化失敗，未取得 D365 lease，g280 清理仍待辦；M4 尚未提供同一整合 SHA 報告。M6 等線 B 同 SHA M3／M4 報告到齊後，再按序跑 M2–M5 與 M6。
+F12 缺項與責任／工時已於需要你協助.md 2026-12-16 08:52 列明；F12 apply 維持關閉。第一輪未結案。
+
+
+更新：2026-12-16 09:40 Asia/Taipei (UTC+08:00)｜M3 owner 新回執與 M6 前置
+線 B 09:38 的 M3 步驟 1 重跑仍在 handler 前遭 Channel envelope 驗證拒絕；10 筆本輪合成 Contact 已精確刪除並讀回零殘留，g280 清理待成功重跑後辦理。失敗 TRX 與清理讀回已列於 GS2-M6-彩排報告.md。線 B 將改用合法數字 Channel 只重跑失敗案例。M3／M4 同版 owner 報告未齊，故整合 SHA `fcea9ddffb3ddfa3399504faf186c3b454fd8375` 的 M6 尚未執行。

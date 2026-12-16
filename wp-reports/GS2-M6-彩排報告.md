@@ -101,3 +101,21 @@ M6 的 goodshepherd20 結構依賴使用 2026-12-15 18:51 的既有唯讀 Publis
 ## 2026-12-16 00:19 Asia/Taipei (UTC+08:00)｜更正 260bf04 的 M6 TRX 位置
 
 校正上一節曾殘留的未展開變數，原始 TRX 完整路徑為 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\1.0.2.0.ImpletementGoodShepherd2.0.worktree\artifacts\test-results\m6-260bf04-after-m2-m5-report-20261215\tests_net10.0_20261215232830.trx`，SHA-256 `9D0F753E5B090E718552D5D0D17F6C05E3BE3884DE45E46417A4858C370CA35D`。檔案存在且實際雜湊相符；該結果仍是 260bf04 的離線模擬，不取代最新 facfc4 SHA 的 M6 5／5 回執。
+
+
+## 2026-12-16 09:35 Asia/Taipei (UTC+08:00)｜M6 同版前置狀態對帳
+
+目前整合遠端及共享工作樹均為 `fcea9ddffb3ddfa3399504faf186c3b454fd8375`，共享樹乾淨，結案整合鎖 `C:\ProgramData\SpeechMessage\locks\gs2-merge.lock` 依 12/16 裁示保留。M2 步驟 4、8、11 在 `4ccacc67a93df3c55a1bc7179c835c5a6c976f95` 的離線結果為 16／16；從該 SHA 到目前 HEAD 的差異僅為任務與狀態文件，未改測試或產品程式，因此原 M2 測試結果仍適用。
+
+線 B 的 M3 最新 owner 報告仍以 `520f20402e8c23a81a2457548c52ab54d8bc940f` 為基底；09:28 的 Host 初始化失敗尚未取得 D365 lease，未讀寫業務資料，g280 與清理回讀仍待重跑。M4 尚無符合目前整合 SHA 的 owner 報告。故本輪尚不重跑或宣稱 M6 完成；先前 `facfc4` 的 5／5 是舊 SHA 歷史模擬。線 B 的 M3／M4 owner 報告整合並補齊後，才以該共同整合 SHA 依序重跑 M2–M5 及 M6。
+
+M3 報告：`D:\Codex工作副本\gs2-lane-b\wp-reports\GS2-M3-彩排報告.md`。M4 報告：`D:\Codex工作副本\gs2-lane-b\wp-reports\GS2-M4-彩排報告.md`。
+
+F12 仍缺獨立時鐘 writer／受控身分與高水位、可信 runtime evidence collector、專用 register／verify／rollback CLI，以及六項首次註冊實機證據與零殘留讀回；apply 維持關閉。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-16 09:40 Asia/Taipei (UTC+08:00)｜線 B M3 最新執行後的 M6 閘門更新
+
+線 B 09:38 回報 M3 步驟 1 再跑仍在 webhook envelope 階段拒絕無效 Channel 識別，未呼叫簽到 handler，10 筆本輪合成 Contact 已刪除並讀回零殘留，資源計數前後皆為 0。g280 尚保留待成功後 cleanup；線 B 只重跑此失敗案例並改用合法數字 Channel。失敗 TRX：`D:\Codex工作副本\gs2-lane-b\artifacts\gs2\m3m4-live-520f2040\m3-step-1-rerun3\tests_net10.0_20261216093809.trx`，SHA-256 `8B791BF1128A3AD0C88F890ACDE44FBE6BD4CE7E95E86C8CCBB31E480B2BB18`；精確清理讀回：`C:\ProgramData\SpeechMessage\evidence\gs2\M3\attendance-live-e2ed3a4c798f40f9bb968d10425470ec\readback.json`。完整 owner 報告：`D:\Codex工作副本\gs2-lane-b\wp-reports\GS2-M3-彩排報告.md`。
+
+該失敗不構成 M3 完成，M4 同一整合 SHA owner 報告仍未到齊；整合 SHA `fcea9ddffb3ddfa3399504faf186c3b454fd8375` 的 M6 依舊待辦，未把舊 SHA 5／5 誤列為本輪結果。
