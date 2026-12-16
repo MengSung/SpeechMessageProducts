@@ -71,3 +71,11 @@ goodshepherd20 Deployment CLI `verify`：phase 10、phase 12-platform、phase 13
 
 2026-12-16 08:12 Asia/Taipei (UTC+08:00)｜整合預演更新
 唯讀重新 fetch 後，整合遠端為 `facfc4dde29e0f351f09a905fd48398182c8e828`，線 C HEAD 為 `f67344028e076bb47b8f807caef14c5be8472893`。相對整合基底有 60 個 patch 尚未等效，整合端另有 1 個提交；`git merge-tree --write-tree` exit 0、預演無衝突，候選樹 `025ee4297a0635e65a51f27f35cb2760799222fc`。此預演不改工作樹。共享整合樹仍乾淨；本線逾時鎖解除受執行政策拒絕，依協作單請求原路徑權限，未重基、合併或推送。舊 41 個 patch／18 個預演衝突數已過時，改以本次預演為準。線 A M5 報告已含 facfc4 同 SHA 結果；線 B M3／M4 owner 報告尚未見 facfc4 同 SHA 回填，M6 已有離線同 SHA 5／5 回執但不取代 owner 完成後的依序複驗。F12 apply 維持關閉。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-16 08:55 Asia/Taipei (UTC+08:00)｜結案整合裁示與全方案守門
+依 12/16 Claude 裁示，`C:\ProgramData\SpeechMessage\locks\gs2-merge.lock` 是本線結案整合鎖，保留至 GS2-第一輪結案.md 完成整合；不再嘗試刪除或重建。需要你協助.md 原 9 筆同主題「要你做」已改為「已由 12/16 Claude 裁示取代」，並已公告 A、B 結案期間只推各自 owner 分支，由 C 整合。線 A 16 個提交已 fast-forward 推送至整合遠端 SHA `520f20402e8c23a81a2457548c52ab54d8bc940f`，遠端及共享樹讀回相符且乾淨。線 C 以該 SHA 為基底，61 個提交重基無衝突，候選 HEAD `13bce593b9682dfe73cd1256d5530a4577d1f0c4`。
+候選 Release build exit 0，136 個編譯警告、0 錯誤，完整輸出 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\gs2-r1-integration-13bce593-20261216\release-build-full.log`，SHA-256 `F287560497B713157E90267B1B2198229D1CB06BF367359996549452AE02A853`。27 個測試專案依序透過安全啟動器執行，兩個電子發票專案首跑因缺 `EINVOICE_TEST_DB` 而失敗，依核准白名單設 `EInvoice_Audit_Test` 後重跑通過；32 個最終 TRX 合計 17,724 通過、0 失敗、52 略過。52 項是 F12 歷史證據閘門未執行，不算通過。摘要 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\gs2-r1-integration-13bce593-20261216\final-summary.json`，SHA-256 `8d24b3d1369f3da9f615301ddbb7804c27866874f00a2c932ec2734e4e697963`。文件說明守門 3,588／0、`git diff --check` 通過、方案清單 66 個專案。尚未整合此線 C 候選。M3／M4 owner 尚未在自己的報告補入同版測試，故待 B 完成後再以同一整合 SHA 重跑 M6。F12 父 Action 未註冊／啟用，實機六項證據仍缺；外部雙模型審查因供應商額度不足未完成。第一輪未結案。
+
+2026-12-16 09:12 Asia/Taipei (UTC+08:00)｜線 A 最新結案 owner 提交續整合
+線 A 後續 owner 分支又推送 3 個提交，最新 SHA `440186001849970a45f8edf76cd10f1feba6f421`。確認其為整合 SHA `520f20402e8c23a81a2457548c52ab54d8bc940f` 的直接後代，已在共享整合樹依 `--ff-only` 快轉並推送；共享 HEAD 與遠端讀回均為 `440186001849970a45f8edf76cd10f1feba6f421`，共享樹乾淨。線 C 原候選以 520f204 為基底有 61 個提交，預演無衝突；正重基至最新整合 SHA 後再次執行必要守門。結案鎖依裁示持續保留。
