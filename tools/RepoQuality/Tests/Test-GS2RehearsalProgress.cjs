@@ -55,9 +55,9 @@ test('彩排資料包含 M2–M6 唯一列且摘要欄位完整', () => {
 
 test('一眼總覽的場次與橫條數字由步驟狀態自動計算', () => {
   const overview = data.overview(data.rehearsals);
-  assert.equal(overview.completed, 4);
+  assert.equal(overview.completed, 5);
   assert.equal(overview.inProgress, 0);
-  assert.equal(overview.notStarted, 1);
+  assert.equal(overview.notStarted, 0);
   assert.equal(overview.total['第二輪（手機）'], 16);
   assert.equal(overview.total['進行中'], 0);
   assert.equal(overview.total['第二輪（其他）'], 2);
@@ -66,7 +66,16 @@ test('一眼總覽的場次與橫條數字由步驟狀態自動計算', () => {
   assert.equal(m4.status, '完成');
   assert.equal(m4.counts['實機已做'], 4);
   assert.equal(m4.counts['尚未執行'], 0);
-  assert.equal(overview.rows.find(row => row.id === 'M6').status, '未開始');
+  const m6 = overview.rows.find(row => row.id === 'M6');
+  assert.equal(m6.status, '完成');
+  assert.equal(m6.counts['電腦模擬已做'], 5);
+  assert.equal(m6.counts['實機已做'], 0);
+  const [activation, pilot] = data.rehearsals.filter(item => ['M2','M6'].includes(item.id));
+  assert.equal(activation.integrationSha, pilot.integrationSha);
+  assert.equal(activation.result, '待判定');
+  assert.equal(pilot.result, '待判定');
+  assert.ok(pilot.steps[2].evidence.some(file => file.endsWith('replay.json')));
+  assert.match(pilot.steps[5].title, /R2-A-031/);
   assert.equal(data.overview([{steps:[{status:'未做',barState:'進行中'}]}]).inProgress, 1);
   for (const item of data.rehearsals) assert.ok(item.currentProgress && item.currentProgress.includes('更新：'));
   assert.match(overviewPath, /實作進度/);
