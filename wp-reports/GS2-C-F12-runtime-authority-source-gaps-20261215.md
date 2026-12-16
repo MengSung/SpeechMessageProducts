@@ -80,3 +80,15 @@ F12 父 Action 仍未註冊或啟用。可信 runtime evidence collector、獨�
 ## 2026-12-16 08:05 Asia/Taipei (UTC+08:00)｜線 C HEAD F12Parent 離線複驗
 線 C HEAD `f67344028e076bb47b8f807caef14c5be8472893` 透過 `tools/RepoQuality/Invoke-Gs2ProjectTest.ps1` 執行 `SpeechMessage.Dynamics.Deployment.Tests` 的 `F12Parent` Release 定向測試，結果 95 通過、14 略過、0 失敗。有效篩選為 `FullyQualifiedName~F12Parent` 並排除 P7Live、P8Live、PaymentsLive、SqlIntegration、Live3P、LiveEI、LiveGS2 與 Live；略過不計通過。TRX 絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\f12parent-f67344028-20261216-0800\tests_net10.0_20261216080340.trx`，SHA-256 `76260F9F8BF53D9532DAA4FAD0112DC24623B3ED81AAFFAF76CFC4CA55F42B83`。既有 `ChannelCredentialExecutor.cs(30,78)` CS8632 警告仍出現，非本次修改。
 本次只執行離線測試，沒有 D365 連線或寫入。F12 父 Action 尚未註冊／啟用；獨立時鐘錨點 writer 與本輪高水位來源不存在可核實回執，可信 runtime collector 及受控 register／verify／rollback CLI、六項首次註冊與 rollback 零殘留證據未完成，故 apply 維持關閉。外部雙模型審查因供應商額度不足未完成。
+
+
+## 2026-12-16 09:45 Asia/Taipei (UTC+08:00)｜責任與條件式工時細分
+
+| 缺項 | 可負責者 | 條件式估時 | 邊界／前置 |
+| --- | --- | ---: | --- |
+| 獨立時鐘錨點 writer、受控服務身分與高水位來源 | 維運提供既有可信時間源／服務身分；線 C 可接線及實作測試 VM writer | 若來源、協定與服務身分已提供，C 約 4–6 小時；VM 安裝及驗證另需 2–4 小時 | 可以在使用者核准安裝後由 C 建立測試 VM writer，但前提是有獨立於該 VM 本機時鐘的可信來源、專用服務身分與寫入 ACL。只安裝 Windows 時間或由本機 UTC 自寫 D365 都不能構成獨立權威。現場查核未找到既有來源，所以目前不執行安裝，也不能對全新權威來源可靠估時。 |
+| 可信 runtime evidence collector | 線 C | 4–6 小時 | 固定 goodshepherd20 SDK lease；即時收集 WhoAmI／伺服器版本、七類完整占名、Published metadata、plugin/API、有效權限及獨立錨點觀察；呼叫者 JSON 不可作權威。可先離線完成與合成故障測試。 |
+| register／verify／rollback 專用 CLI | 線 C | collector、writer 與服務 ACL 齊備後 6–8 小時 | 固定簽署 DLL／manifest、新建立 ID、一輪寫入不確定時禁止重送；獨立核讀與按本輪 ID 精確回滾。離線核心可先做，沒有可信現場資料時 apply 預設拒絕。 |
+| 六項現場閘門、五動詞 caller allow／deny、交易 rollback 及零殘留 | 線 C 執行，維運提供 writer／服務觀察；測試帳號由使用者已建立 | 前置全齊後 4–8 小時 | 歷史 9.1 capability、V2 wire replay、五父 API 精確圖、Published response shape、identity／metadata、pipeline／privilege／transaction 逐項留實機證據；任一失敗即回滾且獨立讀回零殘留。這些證據目前未完成，不以離線測試或 skipped 閘門替代。 |
+
+這些工時是依賴明確的條件式估算，未把維運尚未找到的獨立權威來源當作已到位。F12 父 Action 仍未註冊／未啟用，apply 保持關閉。外部雙模型審查因供應商額度不足未完成。

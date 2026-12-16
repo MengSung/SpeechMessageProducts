@@ -104,3 +104,7 @@ F12 缺項與責任／工時已於需要你協助.md 2026-12-16 08:52 列明；F
 
 更新：2026-12-16 09:40 Asia/Taipei (UTC+08:00)｜M3 owner 新回執與 M6 前置
 線 B 09:38 的 M3 步驟 1 重跑仍在 handler 前遭 Channel envelope 驗證拒絕；10 筆本輪合成 Contact 已精確刪除並讀回零殘留，g280 清理待成功重跑後辦理。失敗 TRX 與清理讀回已列於 GS2-M6-彩排報告.md。線 B 將改用合法數字 Channel 只重跑失敗案例。M3／M4 同版 owner 報告未齊，故整合 SHA `fcea9ddffb3ddfa3399504faf186c3b454fd8375` 的 M6 尚未執行。
+
+
+更新：2026-12-16 09:45 Asia/Taipei (UTC+08:00)｜F12 缺項工時與寫入邊界
+已將獨立時鐘 writer、runtime collector、register／verify／rollback CLI 及六項首次註冊證據的 owner、條件式工時與前置寫入 F12 缺口報告。線 C 可在可信獨立時間源、服務身分及使用者核准安裝到位後建立測試 VM writer；目前來源未核實，不安裝、不註冊，F12 apply 維持關閉。詳細報告 `wp-reports/GS2-C-F12-runtime-authority-source-gaps-20261215.md`。
