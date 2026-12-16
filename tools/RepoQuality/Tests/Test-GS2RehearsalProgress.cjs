@@ -55,12 +55,19 @@ test('彩排資料包含 M2–M6 唯一列且摘要欄位完整', () => {
 
 test('一眼總覽的場次與橫條數字由步驟狀態自動計算', () => {
   const overview = data.overview(data.rehearsals);
-  assert.equal(overview.completed, 3);
-  assert.equal(overview.inProgress, 1);
+  assert.equal(overview.completed, 4);
+  assert.equal(overview.inProgress, 0);
   assert.equal(overview.notStarted, 1);
   assert.equal(overview.total['第二輪（手機）'], 16);
   assert.equal(overview.total['進行中'], 0);
-  assert.equal(overview.total['電腦模擬已做'] + overview.total['實機已做'] + overview.total['進行中'] + overview.total['尚未執行'] + overview.total['第二輪（手機）'], 47);
+  assert.equal(overview.total['第二輪（其他）'], 2);
+  assert.equal(Object.values(overview.total).reduce((a,b) => a+b), data.rehearsals.flatMap(item => item.steps).length);
+  const m4 = overview.rows.find(row => row.id === 'M4');
+  assert.equal(m4.status, '完成');
+  assert.equal(m4.counts['實機已做'], 4);
+  assert.equal(m4.counts['尚未執行'], 0);
+  assert.equal(overview.rows.find(row => row.id === 'M6').status, '未開始');
+  assert.equal(data.overview([{steps:[{status:'未做',barState:'進行中'}]}]).inProgress, 1);
   for (const item of data.rehearsals) assert.ok(item.currentProgress && item.currentProgress.includes('更新：'));
   assert.match(overviewPath, /實作進度/);
 });

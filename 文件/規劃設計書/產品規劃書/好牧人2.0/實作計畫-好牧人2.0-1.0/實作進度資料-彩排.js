@@ -1,15 +1,15 @@
 /*
 檔案整體說明
 目的與定位：好牧人 2.0 實作計畫 1.0 的 M2–M6 彩排證據資料，由線 A 維護，供同資料夾的實作進度.html 與實作進度-彩排.html 唯讀顯示。
-主要功能與流程：每場記錄負責線、被驗整合 SHA、實際執行環境、測試教會代碼段及建立／清理證據、第一輪模擬時間、90 §3 結果、缺陷、報告、剩餘工作、完成時間證據與第二輪判定項目；steps 逐列對應各場腳本，記錄原文標註的模擬或手機分類、指定狀態及證據完整路徑。原腳本未標示分類時明確記為未分類，不代為推測。資料由已存在的報告、TRX、回執與需要你協助.md 支持，缺少來源時使用「未找到證據」，不以相鄰測項或預備代碼推論完成。
+主要功能與流程：每場記錄負責線、被驗整合 SHA、實際執行環境、測試教會代碼段及建立／清理證據、第一輪模擬時間、90 §3 結果、缺陷、報告、剩餘工作、完成時間證據與第二輪判定項目；steps 逐列對應各場腳本，記錄原文標註的模擬或手機分類、指定狀態及證據完整路徑。第一輪已完成的資料列驗證與第二輪手機操作分列，其他第二輪前置不計入手機或漏做。原腳本未標示分類時明確記為未分類，不代為推測。資料由已存在的報告、TRX、回執與需要你協助.md 支持，缺少來源時使用「未找到證據」，不以相鄰測項或預備代碼推論完成。
 使用邊界與維護：本檔是靜態、唯讀、無秘密的展示資料，不連 D365、測試站、LINE、銀行或網路，不執行測試、不建立計時器、不持有外部資源。測試教會代碼僅呈現來源已公告的範圍，不代表已建立或可用；第一輪模擬不等於 90 判定通過。result 限 90 §3 五種值，步驟狀態限離線已做／LiveGS2 已做／移第二輪＋R2 編號／未做。頁面一律跳脫資料文字；僅新資料檔不存在時才由總覽與明細頁讀取線 C 舊 rehearsals，畫面必須標示「舊資料（12/09 先行取證）」；新檔存在但資料不合法時只顯示警告，不得讀舊值。
 驗證方式：由 Test-GS2RehearsalProgress.cjs 讀取實際資料檔、總覽 renderer 與明細 renderer，檢查五場唯一性、必要欄位、列舉值、步驟完整性、缺證據標記及惡意文字跳脫；並以進度頁測試及檔案編碼檢查驗證。本檔不承載外部雙模型審查結論。
 */
 'use strict';
 window.GS2_REHEARSAL_PROGRESS = {
   version: 1,
-  lastUpdated: '2026-12-16T10:44:00+08:00',
-  barStates: ['電腦模擬已做', '實機已做', '進行中', '尚未執行', '第二輪（手機）'],
+  lastUpdated: '2026-12-16T12:02:00+08:00',
+  barStates: ['電腦模擬已做', '實機已做', '進行中', '尚未執行', '第二輪（手機）', '第二輪（其他）'],
   allowedResults: ['未開始', '進行中', '待判定', '不通過（修缺陷中）', '通過'],
   allowedStepStatuses: ['離線已做', 'LiveGS2 已做', '移第二輪＋R2 編號', '未做'],
   summaryFields: function (item) {
@@ -18,6 +18,7 @@ window.GS2_REHEARSAL_PROGRESS = {
   overview: function (items) {
     var bar = function (step) {
       if (step.mode === '【手機】') return '第二輪（手機）';
+      if (step.status === '移第二輪＋R2 編號') return '第二輪（其他）';
       if (step.barState) return step.barState;
       if (step.status === 'LiveGS2 已做') return '實機已做';
       if (step.status === '離線已做') return '電腦模擬已做';
@@ -25,13 +26,13 @@ window.GS2_REHEARSAL_PROGRESS = {
       return '尚未執行';
     };
     var counts = function (item) {
-      var result = { '電腦模擬已做': 0, '實機已做': 0, '進行中': 0, '尚未執行': 0, '第二輪（手機）': 0 };
+      var result = { '電腦模擬已做': 0, '實機已做': 0, '進行中': 0, '尚未執行': 0, '第二輪（手機）': 0, '第二輪（其他）': 0 };
       (Array.isArray(item.steps) ? item.steps : []).forEach(function (step) { result[bar(step)] += 1; });
       return result;
     };
     var stage = function (item, counts) {
       if (counts['進行中'] > 0) return '進行中';
-      if (item.requiresLive && counts['實機已做'] === 0) return '未開始';
+      if (!counts['電腦模擬已做'] && !counts['實機已做']) return '未開始';
       if (counts['尚未執行'] > 0) return '進行中';
       return '完成';
     };
@@ -39,7 +40,7 @@ window.GS2_REHEARSAL_PROGRESS = {
       var countsForItem = counts(item);
       return { id: item.id, status: stage(item, countsForItem), counts: countsForItem, total: (Array.isArray(item.steps) ? item.steps : []).length };
     });
-    var total = { '電腦模擬已做': 0, '實機已做': 0, '進行中': 0, '尚未執行': 0, '第二輪（手機）': 0 };
+    var total = { '電腦模擬已做': 0, '實機已做': 0, '進行中': 0, '尚未執行': 0, '第二輪（手機）': 0, '第二輪（其他）': 0 };
     rows.forEach(function (row) { Object.keys(total).forEach(function (key) { total[key] += row.counts[key]; }); });
     return { rows: rows, total: total, completed: rows.filter(function (row) { return row.status === '完成'; }).length, inProgress: rows.filter(function (row) { return row.status === '進行中'; }).length, notStarted: rows.filter(function (row) { return row.status === '未開始'; }).length };
   },
@@ -76,62 +77,64 @@ window.GS2_REHEARSAL_PROGRESS = {
     },
     {
       id: 'M3', title: '一間教會的一週', ownerLane: '線 B', requiresLive: true,
-      currentProgress: 'M3 步驟 1 已由線 B 在 g280 完成 LiveGS2，讀回 10 筆並重送驗證通過；舊診斷缺陷已修正。10:31 已清理 g280 並關閉寫入窗口。下一步由線 B 依序開始 M4，線 C 待 M3／M4 同版回執後處理 M6。更新：2026-12-16 10:31 Asia/Taipei (UTC+08:00)。負責：線 B。',
-      integrationSha: 'facfc4dde29e0f351f09a905fd48398182c8e828',
-      executionEnvironment: '本機全 Host 連 goodshepherd20；非測試站部署',
-      tenantCodeSegment: 'g280–g289（線 B 公告的代碼段；本輪建立完成狀態未找到證據）',
-      tenantCreateEvidence: 'D:\\Codex工作副本\\gs2-lane-b\\artifacts\\test-tenants\\g280.json（建立 manifest）；D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md（10 筆 Contact／出席 LiveGS2 讀回）',
-      tenantCleanupEvidence: 'C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M3\\tenant-cleanup-20261216\\g280-test-tenant-cleanup.json（cleanup exit 0、manifest 移除、窗口及鎖釋放）',
-      firstRoundSimulationAt: '2026-12-16 10:26 Asia/Taipei (UTC+08:00)（M3 步驟 1 LiveGS2 完成；非整場完成）',
+      currentProgress: "線 B 第一輪模擬完成。g280 LiveGS2 2／2。10 筆出席、10 筆聯絡人清理後讀回零，已關閉寫入窗口。線 C 整合後重跑 M6。更新：2026-12-16 12:02 Asia/Taipei (UTC+08:00)。",
+      integrationSha: "4a52e215637a32cd623ee3bc090a16a80a7d1a22",
+      executionEnvironment: "本機完整 Host 連 goodshepherd20。實測基底 520f20402e8c23a81a2457548c52ab54d8bc940f，報告 0f0befd92。整合 SHA 為測試期間遠端版本。",
+      tenantCodeSegment: "g280（已清理，manifest 已移除）",
+      tenantCreateEvidence: "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md（g280 建立與業務列讀回）",
+      tenantCleanupEvidence: "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M3\\tenant-cleanup-20261216\\g280-test-tenant-cleanup.json",
+      firstRoundSimulationAt: "2026-12-16 10:26:23 Asia/Taipei (UTC+08:00)（LiveGS2 測試，第一輪模擬完成）",
       preliminaryEvidenceAt: '2026-12-15 21:35 Asia/Taipei (UTC+08:00)（先行取證時間，不是第一輪模擬完成時間）',
-      result: '待判定', blockingDefects: 'M3 步驟 1 的正式週查詢／測試鍵診斷缺陷已修正並通過；整場 90 判定仍待處理。',
-      ordinaryDefects: '未找到證據（沒有可讀的一般缺陷登錄）', defectFile: 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\彩排缺陷-M3／M4.md',
-      reportPath: 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md',
-      remainingWork: 'M3 手機步驟列第二輪；由線 B 開始 M4 g290–g299 並完成 LiveGS2；M6 等 M3／M4 同版回執。',
-      estimatedCompletion: '未找到證據（來源沒有預估完成時間）',
-      secondRoundUserDecisions: 'R2-C-019 手機與使用者判定；R2-B-021 手機簽到；R2-A-019 課程／奉獻手機及跨包驗收。',
+      result: '待判定', blockingDefects: "測試時鐘、欄位投影、清理重入與事件識別已修正，複驗通過。",
+      ordinaryDefects: "缺陷紀錄未另列一般缺陷。", defectFile: "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\彩排缺陷-M3／M4.md",
+      reportPath: "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md",
+      remainingWork: "第二輪手機簽到及跨包權限驗證。",
+      estimatedCompletion: "第一輪模擬已完成，90 待判定。",
+      secondRoundUserDecisions: "手機 R2-B-021、跨包 R2-B-020、週報 R2-C-024／R2-B-023、祝福 R2-B-026、課程與奉獻 R2-A-019／R2-B-034。",
       steps: [
-        { step: '1a', title: '主日簽到（模擬與實機）', mode: '【模擬】', status: 'LiveGS2 已做', barState: '實機已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json', 'C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M3\\attendance-live-79251f06e8304ec8ba12cd4c947b9395\\readback.json', 'D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-live-520f2040\\m3-step-1-eventid-fix\\tests_net10.0_20261216102623.trx'] },
-        { step: '1b', title: '主日簽到（手機第二輪）', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線B.md'] },
-        { step: '2', title: '代填／補登', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線B.md'] },
-        { step: '3', title: '小組週報', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '4', title: '關懷開單', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '5', title: '關懷結案', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '6', title: '生日祝福', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '7a', title: '三席課程與競爭報名（模擬）', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '7b', title: '課程上架與沙箱付款', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線A.md'] },
-        { step: '8a', title: '測試付款、現金代登與原回呼重送（模擬）', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '8b', title: '奉獻沙箱付款與核銷', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M3-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線A.md'] }
+        { step: '1a', title: '主日簽到（模擬與實機）', mode: '【模擬】', status: 'LiveGS2 已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-live-520f2040\\m3-step-1-eventid-fix\\tests_net10.0_20261216102623.trx", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M3\\attendance-live-79251f06e8304ec8ba12cd4c947b9395\\readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M3\\tenant-cleanup-20261216\\g280-test-tenant-cleanup.json"] },
+        { step: '1b', title: '主日簽到（手機第二輪） · R2-B-021', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md"] },
+        { step: '2', title: '代填／補登 · R2-B-021', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md"] },
+        { step: '3', title: '小組週報', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\15-M3AttendanceWeeklyRehearsalTests\\tests_net10.0_20261215235954.trx"] },
+        { step: '4', title: '關懷開單', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\06-M3CareGreetingRehearsalTests\\tests_net10.0_20261215235850.trx"] },
+        { step: '5', title: '關懷結案', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\06-M3CareGreetingRehearsalTests\\tests_net10.0_20261215235850.trx"] },
+        { step: '6', title: '生日祝福', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\06-M3CareGreetingRehearsalTests\\tests_net10.0_20261215235850.trx"] },
+        { step: '7a', title: '三席課程與競爭報名（模擬）', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\14-M3CourseRehearsalTests\\tests_net10.0_20261215235947.trx"] },
+        { step: '7b', title: '課程上架與沙箱付款 · R2-A-019', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md"] },
+        { step: '8a', title: '測試付款、現金代登與原回呼重送（模擬）', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json"] },
+        { step: '8b', title: '奉獻沙箱付款與核銷 · R2-A-019', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3-彩排報告.md"] }
       ]
     },
     {
       id: 'M4', title: '一間教會的一個月', ownerLane: '線 B', requiresLive: true,
-      currentProgress: '實機尚未開始；線 B 已完成 M3 步驟 1 並關閉 g280 窗口，下一步是開啟 M4 g290 窗口並先做 Published 離線比對，再開始 M4 實機。更新：2026-12-16 10:31 Asia/Taipei (UTC+08:00)。負責：線 B。',
-      integrationSha: 'facfc4dde29e0f351f09a905fd48398182c8e828',
-      executionEnvironment: '本機離線 Release 測試（共用安全入口）；尚未找到 M4 寫入窗口與 LiveGS2 實機回執',
-      tenantCodeSegment: 'g290–g299（線 B 公告的代碼段；本輪建立狀態未找到證據）',
-      tenantCreateEvidence: '未找到證據（需要你協助.md 尚未找到 M4 建戶開始／完成回執）',
-      tenantCleanupEvidence: '未找到證據（本輪精確清理讀回未找到）',
-      firstRoundSimulationAt: '未找到證據（facfc4 同 SHA 離線結果有回執；M4 模擬完成時間未單獨記錄）',
+      currentProgress: "線 B 第一輪模擬完成。g290 LiveGS2 1／1。第 3–6 步讀回 12 筆排班資料，清理後零殘留。第 8 步需手機，第 10 步需 F4／F9 同案驗證，均移第二輪。線 C 整合後重跑 M6。更新：2026-12-16 12:02 Asia/Taipei (UTC+08:00)。",
+      integrationSha: "4a52e215637a32cd623ee3bc090a16a80a7d1a22",
+      executionEnvironment: "本機完整 Host 連 goodshepherd20。實測基底 520f20402e8c23a81a2457548c52ab54d8bc940f，報告 0f0befd92。整合 SHA 為測試期間遠端版本。",
+      tenantCodeSegment: "g290（已清理，manifest 已移除）",
+      tenantCreateEvidence: "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md（g290 建立與業務列讀回）",
+      tenantCleanupEvidence: "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\tenant-cleanup-20261216\\g290-test-tenant-cleanup.json",
+      firstRoundSimulationAt: "2026-12-16 11:03:37 Asia/Taipei (UTC+08:00)（LiveGS2 測試，第一輪模擬完成）",
       preliminaryEvidenceAt: '2026-12-15 21:35 Asia/Taipei (UTC+08:00)（先行取證時間，不是第一輪模擬完成時間）',
-      result: '待判定', blockingDefects: 'M34-001 測試前置未在缺陷檔解除；M34-002 同一原請假案 F4／F9 24／48／72 小時權威時間軸未完成。',
-      ordinaryDefects: '未找到證據（沒有可讀的一般缺陷登錄）', defectFile: 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\彩排缺陷-M3／M4.md',
-      reportPath: 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md',
-      remainingWork: '線 B 的 g290–g299 測試教會／自有表 LiveGS2 回執；M4 第 10 步同一原案 F4／F9 權威時間軸與其餘手機、清理證據。',
-      estimatedCompletion: '未找到證據（來源沒有預估完成時間）',
-      secondRoundUserDecisions: 'R2-C-019 手機與使用者判定；R2-C-030 同一原請假案 F4／F9 權威時間軸；R2-A-024／R2-B-029、031 跨包實機。',
+      result: '待判定', blockingDefects: "測試誤限 g201 已修正，g290 複驗通過。",
+      ordinaryDefects: "缺陷紀錄未另列一般缺陷。", defectFile: "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\彩排缺陷-M3／M4.md",
+      reportPath: "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md",
+      remainingWork: "第二輪手機發布、邀請與通知、停班操作及同案逾時驗證。",
+      estimatedCompletion: "第一輪模擬已完成，90 待判定。",
+      secondRoundUserDecisions: "手機及場地 R2-A-024、原邀請 R2-B-031、同案逾時 R2-C-030。",
       steps: [
-        { step: '1a', title: '月行事曆載入（模擬）', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '1b', title: '建立主題、班表與課程', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線B.md'] },
-        { step: '2', title: '同時段場地競爭', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '3', title: '發布班表', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線B.md'] },
-        { step: '4', title: '婉拒與遞補', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線B.md'] },
-        { step: '5', title: '催覆與缺口', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '6', title: '組內互斥與跨組提醒', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '7', title: '跨週末特休與代理核准', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '8', title: '颱風停班登錄', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線B.md'] },
-        { step: '9', title: '主日前 D-3／D-1 提醒', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json'] },
-        { step: '10', title: '同一原案簽核逾時 24／48／72 小時', mode: '【模擬】', status: '移第二輪＋R2 編號', evidence: ['C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\彩排缺陷-M3／M4.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線C.md'] }
+        { step: '1a', title: '月行事曆載入（模擬）', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-calendar\\tests_net10.0_20261216110632.trx", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-calendar\\tests_net48_20261216110634.trx"] },
+        { step: '1b', title: '建立主題、班表與課程 · R2-A-024', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md"] },
+        { step: '2', title: '同時段場地競爭', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-venue\\tests_net10.0_20261216110652.trx", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-venue\\tests_net48_20261216110655.trx"] },
+        { step: '3a', title: '排班草稿、名額及候選讀回', mode: '【模擬】', status: 'LiveGS2 已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-live-520f2040\\m4-roster-live-retry\\tests_net10.0_20261216110337.trx", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\cleanup-readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\resource-baseline.json"] },
+        { step: '3b', title: '發布班表（手機） · R2-A-024／R2-B-031', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md"] },
+        { step: '4a', title: '婉拒後讀回下一順位', mode: '【模擬】', status: 'LiveGS2 已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-live-520f2040\\m4-roster-live-retry\\tests_net10.0_20261216110337.trx", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\cleanup-readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\resource-baseline.json"] },
+        { step: '4b', title: '婉拒與遞補（手機） · R2-A-024／R2-B-031', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md"] },
+        { step: '5', title: '逾時遞補（催覆與缺口離線驗證）', mode: '【模擬】', status: 'LiveGS2 已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-live-520f2040\\m4-roster-live-retry\\tests_net10.0_20261216110337.trx", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\cleanup-readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\resource-baseline.json", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-service-roster-rehearsal\\tests_net10.0_20261216110721.trx"] },
+        { step: '6', title: '同一候選並行接受僅一勝（互斥與受眾離線驗證）', mode: '【模擬】', status: 'LiveGS2 已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-live-520f2040\\m4-roster-live-retry\\tests_net10.0_20261216110337.trx", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\cleanup-readback.json", "C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M4\\service-roster-live-B34M468a5910b37ba\\resource-baseline.json", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-service-roster-rehearsal\\tests_net10.0_20261216110721.trx"] },
+        { step: '7', title: '跨週末特休與代理核准', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-leave-projection\\tests_net10.0_20261216110443.trx", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-leave-projection\\tests_net48_20261216110445.trx"] },
+        { step: '8', title: '颱風停班登錄 · R2-A-024', mode: '【手機】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md"] },
+        { step: '9', title: '主日前 D-3／D-1 提醒', mode: '【模擬】', status: '離線已做', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\artifacts\\gs2\\m3m4-offline-520f2040\\m4-service-roster-rehearsal\\tests_net10.0_20261216110721.trx"] },
+        { step: '10', title: '同一原案簽核逾時 24／48／72 小時 · R2-C-030', mode: '【模擬】', status: '移第二輪＋R2 編號', evidence: ["D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M3／M4-彩排報告.md", "D:\\Codex工作副本\\gs2-lane-b\\wp-reports\\GS2-M4-彩排報告.md"] }
       ]
     },
     {
@@ -163,26 +166,26 @@ window.GS2_REHEARSAL_PROGRESS = {
     },
     {
       id: 'M6', title: 'Pilot 準備完成', ownerLane: '線 C', requiresLive: true,
-      currentProgress: 'M3 步驟 1 已完成並清理 g280；M4 尚未開始實機。M6 尚未執行，仍需 M4 同版回執及線 C 的 M2–M5 同 SHA 複驗。下一步先由線 B 完成 M4，再由線 C 重跑 M2–M5 與 M6。更新：2026-12-16 10:31 Asia/Taipei (UTC+08:00)。負責：線 C。',
-      integrationSha: 'facfc4dde29e0f351f09a905fd48398182c8e828',
+      currentProgress: "等線 C 整合後重跑。M3、M4 已清理，線 C 將用整合後同一版本複驗 M2–M5，再跑 M6。更新：2026-12-16 12:02 Asia/Taipei (UTC+08:00)。",
+      integrationSha: "等待整合，舊版 facfc4dde29e0f351f09a905fd48398182c8e828",
       executionEnvironment: '本機離線 Release 測試（共用安全入口；未證明測試站部署同 SHA）',
       tenantCodeSegment: '壓力腳本指定 g050–g069；本次 5 項模擬並未建立此二十間測試教會',
       tenantCreateEvidence: '未找到證據（本次 M6 僅離線壓力，未建 g050–g069）',
       tenantCleanupEvidence: '未找到證據（本次沒有測試教會建立，因此沒有同輪清理回執）',
-      firstRoundSimulationAt: '2026-12-16 00:02 Asia/Taipei (UTC+08:00)（M2–M5 同 SHA 離線複驗後執行 M6）',
-      preliminaryEvidenceAt: '2026-12-08 09:58 Asia/Taipei (UTC+08:00)（較早先行模擬，不取代本次同 SHA 複驗）',
-      result: '待判定', blockingDefects: '未找到已登錄的 M6 模擬阻擋缺陷；L2／L3、同輪資料清理及資源基線仍未完成。',
+      firstRoundSimulationAt: "等線 C 整合後重跑",
+      preliminaryEvidenceAt: "2026-12-16 00:02 Asia/Taipei (UTC+08:00)（舊版先行取證，以下步驟路徑僅供追溯）",
+      result: "未開始", blockingDefects: '未找到已登錄的 M6 模擬阻擋缺陷；L2／L3、同輪資料清理及資源基線仍未完成。',
       ordinaryDefects: '未找到證據（未發現獨立的一般缺陷列）', defectFile: '未找到證據',
       reportPath: 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md',
-      remainingWork: 'L2 真測試 D365／假 LINE、L3 真 T01、二十教會同輪逐鍵清理及權威資源首末讀回；同版測試站部署回執。',
+      remainingWork: "等線 C 整合後重跑，舊版結果不計入本次。",
       estimatedCompletion: '未找到證據（來源沒有預估完成時間）',
       secondRoundUserDecisions: 'R2-C-019 使用者手機與最後判定；R2-C-028 的 L2／L3、T01 與資源讀回。',
       steps: [
-        { step: '1', title: 'M2–M5 同 SHA 重跑', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-C-第一輪最新整合SHA模擬複驗-20261215.md'] },
-        { step: '2', title: '離線壓力與 L2／L3', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m6-facfc4-20261216\\summary.json', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線C.md'] },
-        { step: '3', title: 'G5-0 Published 結構重播', mode: '【模擬】', status: 'LiveGS2 已做', evidence: ['C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M2\\lane-c-recovery-set-20261208\\phase13-resume-20261208-033521\\phase13-resume-receipt.json', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md'] },
-        { step: '4', title: '受控停用及精確清理', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線C.md'] },
-        { step: '5', title: '就緒來源與保留工作', mode: '【模擬】', status: '離線已做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md'] },
+        { step: '1', title: 'M2–M5 同 SHA 重跑', mode: '【模擬】', status: '未做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m2-m5-facfc4-20261215\\summary.json', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-C-第一輪最新整合SHA模擬複驗-20261215.md'] },
+        { step: '2', title: '離線壓力與 L2／L3', mode: '【模擬】', status: '未做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\artifacts\\test-results\\m6-facfc4-20261216\\summary.json', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線C.md'] },
+        { step: '3', title: 'G5-0 Published 結構重播', mode: '【模擬】', status: '未做', evidence: ['C:\\ProgramData\\SpeechMessage\\evidence\\gs2\\M2\\lane-c-recovery-set-20261208\\phase13-resume-20261208-033521\\phase13-resume-receipt.json', 'D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md'] },
+        { step: '4', title: '受控停用及精確清理', mode: '【模擬】', status: '未做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線C.md'] },
+        { step: '5', title: '就緒來源與保留工作', mode: '【模擬】', status: '未做', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排報告.md'] },
         { step: '6', title: '轉正式核准檢查', mode: '未分類（腳本原文未標註【模擬】或【手機】）', status: '移第二輪＋R2 編號', evidence: ['D:\\音訊科技產品\\系統平台\\SpeechMessageProducts\\.worktrees\\gs2-lane-c\\wp-reports\\GS2-M6-彩排腳本.md', 'C:\\ProgramData\\SpeechMessage\\lanes\\gs2\\第二輪待補-線A.md'] }
       ]
     }
