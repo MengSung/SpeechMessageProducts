@@ -8,7 +8,8 @@
 先確認基線為空並持久化意圖。證據只含本輪識別、時間與結果，不記錄任何認證材料。
 資源生命週期：測試擁有八分鐘操作期限、組態與 DI 容器。每次 SDK 租約由共用 helper 歸還。
 兩個競爭者完全排空後，即使例外也用獨立兩分鐘期限核對原列並反序條件刪除。版次、歸屬或清理結果
-無法確認時保留意圖供對帳；讀回零殘留才寫清理回執。最後依序釋放容器及組態。
+無法確認時保留意圖供對帳；讀回零殘留才寫清理回執。G3-3 預設驗證 g201，M4 呼叫端明確注入 g290
+驗證器；每一測試教會必須以自己的已確認清冊驗證，禁止跨場次沿用固定教會代碼。最後依序釋放容器及組態。
 */
 #nullable enable
 using System;
@@ -149,7 +150,7 @@ public sealed class D365ServiceSlotStoreLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>在同一交易建立一個獨立職分和三名同名會友，強制後續按 Contact 主鍵選人。結果未知時由外層原鍵查回。</summary>
-    private static void CreateFixtures(IOrganizationService service, ServiceRosterDraft draft)
+    internal static void CreateFixtures(IOrganizationService service, ServiceRosterDraft draft)
     {
         var account = new EntityReference("account", draft.ChurchId);
         var requests = new OrganizationRequestCollection
@@ -178,9 +179,14 @@ public sealed class D365ServiceSlotStoreLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>分表查原主鍵或同教會精確標記，雙向拒絕越界主鍵與冒名列。查詢上限比預期多一列以偵測集合膨脹。</summary>
-    private static List<Entity> ReadOwned(IOrganizationService service, ServiceRosterDraft draft, CancellationToken ct)
+    /// <param name="service">由呼叫端 SDK lease 擁有的單次 D365 服務。</param>
+    /// <param name="draft">固定教會、主鍵及本輪名稱前綴的不可變草稿。</param>
+    /// <param name="ct">呼叫端持有的有限操作期限。</param>
+    /// <param name="verifyChurch">選用的清冊驗證器。未提供時沿用 G3-3 的 g201 驗證；跨包呼叫必須傳入該包的專用代碼驗證器。</param>
+    internal static List<Entity> ReadOwned(IOrganizationService service, ServiceRosterDraft draft, CancellationToken ct,
+        Action<IOrganizationService, Guid, CancellationToken>? verifyChurch = null)
     {
-        AttendanceLiveTests.VerifyTestChurch(service, draft.ChurchId, ct);
+        (verifyChurch ?? AttendanceLiveTests.VerifyTestChurch)(service, draft.ChurchId, ct);
         var rows = new List<Entity>(12);
         Read("new_slotcandidate", draft.CandidateId, draft.SecondCandidateId, draft.ThirdCandidateId);
         Read("new_servicehistory", draft.HistoryId);
@@ -225,9 +231,14 @@ public sealed class D365ServiceSlotStoreLiveTests(ITestOutputHelper output)
     }
 
     /// <summary>候選先於名額、團員先於團隊，最後刪除職分與會友。任何列版次衝突使整批回滾，完成後重查八張表。</summary>
-    private static int Cleanup(IOrganizationService service, ServiceRosterDraft draft, CancellationToken ct)
+    /// <param name="service">由呼叫端 SDK lease 擁有的單次 D365 服務。</param>
+    /// <param name="draft">唯一清理授權來源，定義本輪預期主鍵及前綴。</param>
+    /// <param name="ct">呼叫端持有的獨立清理期限。</param>
+    /// <param name="verifyChurch">必須與讀取階段相同的教會範圍驗證器。</param>
+    internal static int Cleanup(IOrganizationService service, ServiceRosterDraft draft, CancellationToken ct,
+        Action<IOrganizationService, Guid, CancellationToken>? verifyChurch = null)
     {
-        var rows = ReadOwned(service, draft, ct);
+        var rows = ReadOwned(service, draft, ct, verifyChurch);
         if (rows.Count == 0)
             return 0;
         var requests = new OrganizationRequestCollection();
@@ -241,7 +252,7 @@ public sealed class D365ServiceSlotStoreLiveTests(ITestOutputHelper output)
         }
         ct.ThrowIfCancellationRequested();
         Assert.IsType<ExecuteTransactionResponse>(service.Execute(new ExecuteTransactionRequest { Requests = requests }));
-        Assert.Empty(ReadOwned(service, draft, ct));
+        Assert.Empty(ReadOwned(service, draft, ct, verifyChurch));
         return rows.Count;
     }
 

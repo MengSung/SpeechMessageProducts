@@ -62,3 +62,12 @@ CR-A-011 先以同教會原申請、原 F9 版次及場次取得合成交易回�
 ## 2026-12-12 共同啟動器離線案例複跑
 
 2026-12-12 13:14 Asia/Taipei (UTC+08:00)｜線 C 使用共同啟動器逐一重跑 M2–M5 對應離線案例，不呼叫彩排腳本內的直接 dotnet test。19 份 TRX 共 183／183 通過、0 失敗、0 略過；M2 16、M3 54、M4 3、M5 110。總索引 C:/ProgramData/SpeechMessage/evidence/gs2/first-round/m2-m5-simulated-rehearsal/lane-c-20261212-final/summary-final.json，SHA-256 EA00AF7A3F675F001C9EF9F065BD917BAB8DF7A37586864EBF796CB409EE840B。六個預定專案／工作包測試組均由啟動器派送，另加 M2 MenuCleanup、M3 出席週報及奉獻正向向量。此輪只驗本機合成依賴。F12 首寫、D365／T01／帳期權威讀回、同輪資源首末與逐鍵清理仍缺，90 彩排狀態不改為通過；STOP-002 仍待處理，M2–M6 彩排結案未成立。外部雙模型審查因供應商額度不足未完成。
+## 2026-12-16 11:23 Asia/Taipei (UTC+08:00)｜第一輪正式模擬補記
+
+M4 十個腳本步驟逐步結果、第二輪編號、完整 TRX、D365 回執、資源首末與清理證據，集中記於 `wp-reports/GS2-M3／M4-彩排報告.md`。本線離線已對照線 C 最新 Published metadata，七張排班表欄位型別、Lookup 與 Active 鍵 7／7 符合。M4 的日曆 net10.0／net48 各 5／5、場地各 18／18、請假投影各 1／1、排班離線案例 1／1 通過。
+
+M4 g290 完整 Host LiveGS2 最終 1／1 通過，正式排班資料 12 列讀回，婉拒及逾時候選遞補、同一候選並行接受一勝；12 列按原鍵／RowVersion 精確清理並讀回零，Webhook queue、Dataverse leases、scheduler jobs、push batches 首末皆 0。首次執行因 helper 錯驗 g201 在寫入前 fail closed，修正為驗證 g290 後重跑成功。g290 由 Deployment test-tenant CLI 清理、manifest 已移除，M4 D365 寫入窗口已關閉。以上不是 F4／F5 派送或 M4 步驟 10 的 F4／F9 同案時間軸證據。
+
+線 C facfc4 同 SHA M4 3／3 離線、M2–M5 共 196／196 的完整路徑見 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-m5-facfc4-20261215\summary.json`。此版本的離線結果不等於本線 `520f20402e8c23a81a2457548c52ab54d8bc940f` LiveGS2，也不等於整合遠端 `4a52e215637a32cd623ee3bc090a16a80a7d1a22`。
+
+M4 F4／F9 同案時間軸依 R2-C-030，手機／場地及原邀請依 R2-A-024、R2-B-031。90 保持「待判定」，註記「第一輪模擬完成；手機步驟與使用者判定在第二輪」。
