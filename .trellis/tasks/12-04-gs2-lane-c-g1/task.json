@@ -23,6 +23,8 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
-  "meta": {}
+  "notes": "2026-12-16 11:24 Asia/Taipei：seed-gs2 新增逐欄 Published metadata 閘門與 8 種合成 drift 測試，33/33 通過，報告 wp-reports/GS2-C-G3-0-種子Published契約閘門離線驗證-20261216.md。LiveGS2 尚未執行，等待 A g290 窗口結束後開 C 專用窗口。外部雙模型審查因供應商額度不足未完成。",
+  "meta": {},
+  "currentPhase": "implementation",
+  "nextAction": "G3-0 種子 Published 欄位守門與合成故障矩陣已完成，待線 A g290 寫入窗口結束後開線 C 專用窗口做 seed-gs2 LiveGS2 逐鍵讀回；其他 G1／結案項持續依最新回執推進。"
 }

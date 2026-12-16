@@ -230,3 +230,11 @@ STOP-002 仍記錄兩筆既有 Channel 異動，場地實機尚未執行。外�
 ## 2026-12-12 22:41 Asia/Taipei (UTC+08:00)｜F12 核准原案獨立讀取
 
 伺服器回合清冊與同一 SDK 原案列互證後，才交付最小建戶投影。16 項負例核對錯回合在 SDK 入場前停止，原案陳舊或不明查詢在首寫前停止，原保留、旗標及鄰教會不變。外掛完整 313／313，零失敗與略過，回執及雜湊見 F12 持久層接點報告。正式持久清冊與原核驗證據、有效權限和實機父交易仍待。外部雙模型審查因供應商額度不足未完成。
+
+## 2026-12-16 11:24 Asia/Taipei (UTC+08:00)｜G3-0 Published 種子欄位閘門
+
+- 已在 `Gs2SeedDeployment` 寫入前核對四張種子表每一個會被 Create 的欄位，避免只有表級 Audit／Owner／Concurrency／Active key 時仍因欄位漂移寫入。
+- 合成 fault matrix 涵蓋欄位缺漏、型別、String 長度、Lookup target、Choice 值、RequiredLevel、DateOnly 與 Audit。每種 drift 都斷言交易計數為 0、無種子列與 in-flight 交易回執。
+- `Invoke-Gs2ProjectTest.ps1` 定向 `Gs2Seed` Release：33 passed，0 failed，0 skipped；TRX `artifacts/test-results/g3-seed-all-20261216/tests_net10.0_20261216111828.trx`，SHA-256 `862111C264849DBA28D898BF3A5BD167B1B89C4C85191CB3B803F9767A88A390`。文件檢查 3,590 檔，0 失敗。
+- 最新 Published 快照路徑與各欄鍵核對見 `wp-reports/GS2-C-G3-0-種子Published契約閘門離線驗證-20261216.md`。尚未跑 LiveGS2，不能宣稱 G3-0 完成。
+- 外部雙模型審查因供應商額度不足未完成；本次使用本地檢查，不標記為外部審查通過。

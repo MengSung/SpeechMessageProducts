@@ -3,9 +3,9 @@
  *
  * 目的與定位：驗證 G3-0 種子寫入及唯讀盤點入口只接受 goodshepherd20 的線 C 測試教會代碼，並正確區分寫入與盤點路由。
  * 主要流程：使用固定組織 catalog 測試入口守門；以每案獨占合成 SDK 驗證只 Create 原子交易、重跑讀回、交易回覆順序帶錯主鍵與唯讀盤點。
- * 故障注入與斷言：注入 construction、association、goodshepherdback、g201、g300、缺旗標及多餘參數，均須於 SDK 前拒絕。
- * 資源與隔離：測試只建立案例獨占的短暫鎖檔及拒絕連線替身；暫存目錄 finally 清理，不建立 D365／SQL 列或背景工作。
- * 驗證限制：此處只驗入口範圍與共同 ProductionGuard 分類，不證明實機環境鎖、Active key 或種子讀回。
+ * 故障注入與斷言：除組織／代碼越界外，逐項注入 Published 欄位型別、長度、RequiredLevel、Lookup target、Choice、DateOnly 及稽核漂移，確認 ExecuteTransaction 呼叫為零。
+ * 資源與隔離：使用案例獨占的合成 SDK、短暫鎖檔與拒絕連線替身；暫存目錄 finally 清理，不建立 D365／SQL 列或背景工作。
+ * 驗證限制：測試只證明部署閘門在合成 metadata 下 fail closed，不證明實機結構或種子讀回。
  */
 using System;
 using System.Collections.Generic;
@@ -264,6 +264,53 @@ public sealed class Gs2SeedDeploymentTests
         }
     }
 
+    /// <summary>Published Create 欄位形狀任一項漂移時，必須在寫入前回傳失敗且交易計數維持零。</summary>
+    [Theory]
+    [InlineData("string-length")]
+    [InlineData("lookup-target")]
+    [InlineData("field-type")]
+    [InlineData("choice-value")]
+    [InlineData("field-audit")]
+    [InlineData("required-level")]
+    [InlineData("date-behavior")]
+    [InlineData("missing-field")]
+    public void Run_RejectsPublishedSeedFieldDriftBeforeWriting(string fault)
+    {
+        var target = OrganizationCatalog.LoadDefault().GetTest("goodshepherd20");
+        var service = new SeedOrganizationService(Guid.NewGuid(), "g301", metadataFault: fault);
+        var connector = new SeedConnector(service);
+        var directory = Directory.CreateTempSubdirectory("gs2-seed-metadata-fault-");
+        try
+        {
+            var sharedLocks = Path.Combine(directory.FullName, "d365-locks");
+            Directory.CreateDirectory(sharedLocks);
+            var lockDirectory = Path.Combine(directory.FullName, "locks");
+            Directory.CreateDirectory(lockDirectory);
+            var started = TimeProvider.System.GetLocalNow();
+            File.WriteAllText(Path.Combine(lockDirectory, G3SamplingSdk.EnvironmentLockName),
+                "lane=C wp=G3-0 start=" + started.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " purpose=G3Seed" + Environment.NewLine,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            Exception? failure = null;
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            var result = Gs2SeedDeployment.Run(
+                ["seed-gs2", "--org", "goodshepherd20", "--tenant-code", "g301"], target, connector,
+                output, exception => failure = exception, sharedLocks, Path.Combine(directory.FullName, "artifacts"),
+                TimeSpan.FromSeconds(1), default);
+
+            Assert.Equal(1, result);
+            Assert.IsType<InvalidDataException>(failure);
+            Assert.Equal(0, service.TransactionCount);
+            Assert.Empty(service.Rows);
+            Assert.Empty(Directory.GetFiles(Path.Combine(directory.FullName, "artifacts", "goodshepherd20"),
+                "seed-gs2-in-flight.json", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>所有路由負例都使用不會回傳租約的連線替身，意外入場會留計數並立即失敗。</summary>
     private sealed class RejectConnection : IOrganizationConnector
     {
@@ -291,11 +338,13 @@ public sealed class Gs2SeedDeploymentTests
     {
         private readonly Entity account;
         private readonly bool swapCreateResponses;
+        private readonly string? metadataFault;
 
-        /// <summary>建立單案合成教會，故障旗標只影響回覆順序，保留資料庫真正建立的主鍵。</summary>
-        internal SeedOrganizationService(Guid tenantId, string code, bool swapCreateResponses = false)
+        /// <summary>建立單案合成教會；故障旗標只改變本次metadata回應或Create回覆，不共享案件狀態。</summary>
+        internal SeedOrganizationService(Guid tenantId, string code, bool swapCreateResponses = false, string? metadataFault = null)
         {
             this.swapCreateResponses = swapCreateResponses;
+            this.metadataFault = metadataFault;
             account = new Entity("account", tenantId)
             {
                 ["new_tenantcode"] = code,
@@ -342,7 +391,7 @@ public sealed class Gs2SeedDeploymentTests
         public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => throw new NotSupportedException();
         public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) => throw new NotSupportedException();
 
-        private static RetrieveEntityResponse ReadMetadata(string entityName)
+        private RetrieveEntityResponse ReadMetadata(string entityName)
         {
             var keyDefinition = entityName switch
             {
@@ -359,10 +408,113 @@ public sealed class Gs2SeedDeploymentTests
                 MetadataId = Guid.NewGuid(), LogicalName = entityName, OwnershipType = OwnershipTypes.UserOwned,
                 IsAuditEnabled = new BooleanManagedProperty(true)
             };
+            SchemaMetadataTests.MetadataService.SetResponse(metadata, "Attributes", BuildSeedAttributes(entityName));
+            ApplyMetadataFault(entityName, metadata.Attributes!);
             SchemaMetadataTests.MetadataService.SetResponse(metadata, "IsOptimisticConcurrencyEnabled", true);
             SchemaMetadataTests.MetadataService.SetResponse(metadata, "Keys", new[] { key });
             return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = metadata } };
         }
+
+        /// <summary>建立獨立的四表欄位metadata控制組，選項與Lookup目標不由產品契約常數產生。</summary>
+        private static AttributeMetadata[] BuildSeedAttributes(string entityName) => entityName switch
+        {
+            "new_servicerole" =>
+            [
+                StringAttribute("new_name", 100, AttributeRequiredLevel.ApplicationRequired),
+                LookupAttribute("new_tenantid", "account", AttributeRequiredLevel.ApplicationRequired),
+                StringAttribute("new_code", 50, AttributeRequiredLevel.ApplicationRequired),
+                ChoiceAttribute("new_category", [100000000, 100000001, 100000002, 100000003, 100000004, 100000005, 100000006, 100000007], AttributeRequiredLevel.None),
+                StringAttribute("new_aliases", 200, AttributeRequiredLevel.None),
+                IntegerAttribute("new_requiredcount", AttributeRequiredLevel.None),
+                ChoiceAttribute("new_isactive", [100000000, 100000001], AttributeRequiredLevel.None),
+                StringAttribute("new_qualification", 200, AttributeRequiredLevel.None)
+            ],
+            "new_conflictgroup" =>
+            [
+                StringAttribute("new_name", 100, AttributeRequiredLevel.ApplicationRequired),
+                LookupAttribute("new_tenantid", "account", AttributeRequiredLevel.ApplicationRequired),
+                StringAttribute("new_code", 50, AttributeRequiredLevel.ApplicationRequired),
+                ChoiceAttribute("new_level", [100000000, 100000001], AttributeRequiredLevel.None)
+            ],
+            "new_conflictmember" =>
+            [
+                StringAttribute("new_name", 100, AttributeRequiredLevel.ApplicationRequired),
+                LookupAttribute("new_tenantid", "account", AttributeRequiredLevel.ApplicationRequired),
+                LookupAttribute("new_conflictgroupid", "new_conflictgroup", AttributeRequiredLevel.ApplicationRequired),
+                LookupAttribute("new_serviceroleid", "new_servicerole", AttributeRequiredLevel.ApplicationRequired)
+            ],
+            "new_leavetype" =>
+            [
+                StringAttribute("new_name", 100, AttributeRequiredLevel.ApplicationRequired),
+                LookupAttribute("new_tenantid", "account", AttributeRequiredLevel.ApplicationRequired),
+                StringAttribute("new_code", 30, AttributeRequiredLevel.ApplicationRequired),
+                IntegerAttribute("new_version", AttributeRequiredLevel.ApplicationRequired),
+                MemoAttribute("new_rules", 2000, AttributeRequiredLevel.None),
+                DateAttribute("new_effectivefrom")
+            ],
+            _ => throw new NotSupportedException()
+        };
+
+        /// <summary>在單一欄位套用一種結構故障，讓每個拒絕斷言都能到達指定 Published gate。</summary>
+        private void ApplyMetadataFault(string entityName, AttributeMetadata[] attributes)
+        {
+            var faultName = metadataFault switch
+            {
+                "string-length" when entityName == "new_servicerole" => "new_code",
+                "lookup-target" when entityName == "new_servicerole" => "new_tenantid",
+                "field-type" when entityName == "new_leavetype" => "new_rules",
+                "choice-value" when entityName == "new_servicerole" => "new_category",
+                "field-audit" when entityName == "new_conflictmember" => "new_tenantid",
+                "required-level" when entityName == "new_leavetype" => "new_version",
+                "date-behavior" when entityName == "new_leavetype" => "new_effectivefrom",
+                "missing-field" when entityName == "new_conflictmember" => "new_serviceroleid",
+                _ => null
+            };
+            if (faultName is null) return;
+            var index = Enumerable.Range(0, attributes.Length).Single(position => attributes[position].LogicalName == faultName);
+            switch (metadataFault)
+            {
+                case "string-length": ((StringAttributeMetadata)attributes[index]).MaxLength++; break;
+                case "lookup-target": ((LookupAttributeMetadata)attributes[index]).Targets = ["contact"]; break;
+                case "field-type": attributes[index] = StringAttribute(faultName, 2000, AttributeRequiredLevel.None); break;
+                case "choice-value": ((PicklistAttributeMetadata)attributes[index]).OptionSet.Options.RemoveAt(7); break;
+                case "field-audit": attributes[index].IsAuditEnabled = new BooleanManagedProperty(false); break;
+                case "required-level": attributes[index].RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None); break;
+                case "date-behavior": ((DateTimeAttributeMetadata)attributes[index]).DateTimeBehavior = DateTimeBehavior.UserLocal; break;
+                case "missing-field": attributes[index] = StringAttribute("unmapped_field", 100, AttributeRequiredLevel.None); break;
+            }
+        }
+
+        /// <summary>建立具有明列長度、目標、選項及稽核屬性的單案合成欄位。</summary>
+        private static T Configure<T>(T attribute, AttributeRequiredLevel requiredLevel) where T : AttributeMetadata
+        {
+            attribute.MetadataId = Guid.NewGuid();
+            attribute.RequiredLevel = new AttributeRequiredLevelManagedProperty(requiredLevel);
+            attribute.IsAuditEnabled = new BooleanManagedProperty(true);
+            return attribute;
+        }
+
+        private static StringAttributeMetadata StringAttribute(string name, int maxLength, AttributeRequiredLevel requiredLevel) =>
+            Configure(new StringAttributeMetadata { LogicalName = name, MaxLength = maxLength }, requiredLevel);
+
+        private static MemoAttributeMetadata MemoAttribute(string name, int maxLength, AttributeRequiredLevel requiredLevel) =>
+            Configure(new MemoAttributeMetadata { LogicalName = name, MaxLength = maxLength }, requiredLevel);
+
+        private static LookupAttributeMetadata LookupAttribute(string name, string target, AttributeRequiredLevel requiredLevel) =>
+            Configure(new LookupAttributeMetadata { LogicalName = name, Targets = [target] }, requiredLevel);
+
+        private static IntegerAttributeMetadata IntegerAttribute(string name, AttributeRequiredLevel requiredLevel) =>
+            Configure(new IntegerAttributeMetadata { LogicalName = name }, requiredLevel);
+
+        private static PicklistAttributeMetadata ChoiceAttribute(string name, int[] values, AttributeRequiredLevel requiredLevel)
+        {
+            var attribute = new PicklistAttributeMetadata { LogicalName = name, OptionSet = new OptionSetMetadata() };
+            foreach (var value in values) attribute.OptionSet.Options.Add(new OptionMetadata(new Label("合成", 1028), value));
+            return Configure(attribute, requiredLevel);
+        }
+
+        private static DateTimeAttributeMetadata DateAttribute(string name) =>
+            Configure(new DateTimeAttributeMetadata { LogicalName = name, Format = DateTimeFormat.DateOnly, DateTimeBehavior = DateTimeBehavior.DateOnly }, AttributeRequiredLevel.None);
 
         private ExecuteTransactionResponse ExecuteTransaction(ExecuteTransactionRequest transaction)
         {

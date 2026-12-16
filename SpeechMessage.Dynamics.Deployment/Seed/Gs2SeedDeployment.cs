@@ -5,8 +5,9 @@
  * 主要流程：嚴格解析命令、持有 G3-0 D365 環境鎖與組織鎖、確認伺服器及測試 Account、驗四把 Active key；
  * 盤點命令只查詢及輸出逐鍵回執，寫入命令則依同教會已發布列執行只 Create 的單一交易，先保存交易回覆的正式識別，之後重新查詢並以主鍵及欄值逐筆驗證 95 個穩定替代鍵。
  * 使用邊界與維護：SDK lease、寫鎖、取消期限及查詢快照只由本次命令持有；資料查詢依唯一 Account GUID 限定，最多收取 400 列，資源反序釋放。
- * 失敗行為：拒絕非測試組織／教會、欄鍵或清冊漂移、重複身份、既有種子值修改及 transaction 回應不完整；未知結果不重送，重跑須先依鍵讀回。
- * 驗證：離線 Create plan 測試不連線；LiveGS2 與實際命令成功回執才可證明 D365 種子已寫入及讀回。
+ * 失敗行為：寫入前以 Published metadata 核對每個 Create 欄位的型別、長度、RequiredLevel、Lookup 目標、Choice 值與欄位稽核；
+ * 任何結構漂移、錯教會、重複身份、既有種子值修改或 transaction 回應不完整都拒絕，未知結果不重送。
+ * 驗證：合成測試在每類欄位漂移時確認交易呼叫為零；LiveGS2 與實際命令回執才證明 D365 種子已寫入及讀回。
  */
 using System;
 using System.Collections.Generic;
@@ -38,6 +39,32 @@ internal static class Gs2SeedDeployment
         ("new_conflictgroup", "new_ak_conflictgroup", ["new_tenantid", "new_code"]),
         ("new_conflictmember", "new_ak_conflictmember", ["new_conflictgroupid", "new_serviceroleid"]),
         ("new_leavetype", "new_ak_leavetype", ["new_tenantid", "new_code", "new_version"])
+    ];
+
+    private static readonly SeedAttributeContract[] RequiredAttributes =
+    [
+        new("new_servicerole", "new_name", AttributeTypeCode.String, 100, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_servicerole", "new_tenantid", AttributeTypeCode.Lookup, null, ["account"], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_servicerole", "new_code", AttributeTypeCode.String, 50, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_servicerole", "new_category", AttributeTypeCode.Picklist, null, [], [100000000, 100000001, 100000002, 100000003, 100000004, 100000005, 100000006, 100000007], AttributeRequiredLevel.None, null),
+        new("new_servicerole", "new_aliases", AttributeTypeCode.String, 200, [], [], AttributeRequiredLevel.None, null),
+        new("new_servicerole", "new_requiredcount", AttributeTypeCode.Integer, null, [], [], AttributeRequiredLevel.None, null),
+        new("new_servicerole", "new_isactive", AttributeTypeCode.Picklist, null, [], [100000000, 100000001], AttributeRequiredLevel.None, null),
+        new("new_servicerole", "new_qualification", AttributeTypeCode.String, 200, [], [], AttributeRequiredLevel.None, null),
+        new("new_conflictgroup", "new_name", AttributeTypeCode.String, 100, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_conflictgroup", "new_tenantid", AttributeTypeCode.Lookup, null, ["account"], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_conflictgroup", "new_code", AttributeTypeCode.String, 50, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_conflictgroup", "new_level", AttributeTypeCode.Picklist, null, [], [100000000, 100000001], AttributeRequiredLevel.None, null),
+        new("new_conflictmember", "new_name", AttributeTypeCode.String, 100, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_conflictmember", "new_tenantid", AttributeTypeCode.Lookup, null, ["account"], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_conflictmember", "new_conflictgroupid", AttributeTypeCode.Lookup, null, ["new_conflictgroup"], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_conflictmember", "new_serviceroleid", AttributeTypeCode.Lookup, null, ["new_servicerole"], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_leavetype", "new_name", AttributeTypeCode.String, 100, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_leavetype", "new_tenantid", AttributeTypeCode.Lookup, null, ["account"], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_leavetype", "new_code", AttributeTypeCode.String, 30, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_leavetype", "new_version", AttributeTypeCode.Integer, null, [], [], AttributeRequiredLevel.ApplicationRequired, null),
+        new("new_leavetype", "new_rules", AttributeTypeCode.Memo, 2000, [], [], AttributeRequiredLevel.None, null),
+        new("new_leavetype", "new_effectivefrom", AttributeTypeCode.DateTime, null, [], [], AttributeRequiredLevel.None, "DateOnly")
     ];
 
     /// <summary>只接受 goodshepherd20 與既有 F12 核准代碼；所有參數在取得鎖或連線前驗完。</summary>
@@ -254,6 +281,7 @@ internal static class Gs2SeedDeployment
                 metadata.LogicalName != expected.Entity || metadata.OwnershipType != OwnershipTypes.UserOwned ||
                 metadata.IsAuditEnabled?.Value != true || metadata.IsOptimisticConcurrencyEnabled != true)
                 throw new InvalidDataException("A G3 seed table is missing its published owner, audit, or concurrency contract.");
+            RequirePublishedSeedAttributes(metadata, expected.Entity);
             var key = metadata.Keys?.SingleOrDefault(item => item.LogicalName == expected.Key);
             if (key?.EntityKeyIndexStatus != EntityKeyIndexStatus.Active || key.KeyAttributes is null ||
                 !key.KeyAttributes.ToHashSet(StringComparer.Ordinal).SetEquals(expected.Attributes) ||
@@ -261,6 +289,65 @@ internal static class Gs2SeedDeployment
                 throw new InvalidDataException("A G3 seed alternate key is not Active with the exact declared attributes.");
         }
     }
+
+    /// <summary>欄位不完整或形狀漂移時，在任何既有列盤點與交易之前拒絕種子操作。
+    /// 稽核、選項值及 RequiredLevel 也屬已發布契約，不能依 SDK Create 失敗來試探。
+    /// </summary>
+    private static void RequirePublishedSeedAttributes(EntityMetadata metadata, string entityName)
+    {
+        foreach (var expected in RequiredAttributes.Where(item => item.Entity == entityName))
+        {
+            var matches = metadata.Attributes?.Where(attribute => attribute.LogicalName == expected.LogicalName).Take(2).ToArray() ?? [];
+            if (matches.Length != 1 || !MatchesPublishedAttribute(matches[0], expected))
+                throw new InvalidDataException("A G3 seed field differs from its published type, length, required, lookup, choice, date, or audit contract.");
+        }
+    }
+
+    /// <summary>只比較本命令會寫入的明列欄位；不接受多型Lookup、Choice值缺漏或稽核停用。
+    /// 所有 metadata 都來自本次 RetrieveAsIfPublished=false 回應，不快取跨命令結果。
+    /// </summary>
+    private static bool MatchesPublishedAttribute(AttributeMetadata attribute, SeedAttributeContract expected)
+    {
+        if (attribute.AttributeType != expected.Type || attribute.RequiredLevel?.Value != expected.RequiredLevel ||
+            attribute.IsAuditEnabled?.Value != true || ReadMaxLength(attribute) != expected.MaxLength)
+            return false;
+
+        if (attribute is LookupAttributeMetadata lookup && !SameSet(lookup.Targets, expected.Targets))
+            return false;
+        if (expected.Targets.Length != 0 && attribute is not LookupAttributeMetadata)
+            return false;
+
+        if (attribute is PicklistAttributeMetadata choice)
+        {
+            var values = choice.OptionSet?.Options?.Where(option => option.Value.HasValue).Select(option => option.Value!.Value).ToArray() ?? [];
+            if (!SameSet(values, expected.ChoiceValues)) return false;
+        }
+        else if (expected.ChoiceValues.Length != 0)
+        {
+            return false;
+        }
+
+        if (expected.DateTimeBehavior is not null &&
+            (attribute is not DateTimeAttributeMetadata date || date.DateTimeBehavior?.Value != expected.DateTimeBehavior))
+            return false;
+        return true;
+    }
+
+    /// <summary>依子類型讀取文字長度；其他型別回傳 null，避免錯型欄位沿用相同上限蒙混通過。</summary>
+    private static int? ReadMaxLength(AttributeMetadata attribute) => attribute switch
+    {
+        StringAttributeMetadata text => text.MaxLength,
+        MemoAttributeMetadata memo => memo.MaxLength,
+        _ => null
+    };
+
+    /// <summary>Lookup target 與 Choice 值以集合比對但仍檢查筆數，拒絕重複或額外契約元素。</summary>
+    private static bool SameSet<T>(IReadOnlyCollection<T>? actual, IReadOnlyCollection<T> expected) where T : notnull =>
+        actual is not null && actual.Count == expected.Count && actual.ToHashSet().SetEquals(expected);
+
+    /// <summary>單一操作使用的固定欄位metadata契約；不含可由呼叫者擴張的欄位名稱或目標。</summary>
+    private sealed record SeedAttributeContract(string Entity, string LogicalName, AttributeTypeCode Type, int? MaxLength,
+        string[] Targets, int[] ChoiceValues, AttributeRequiredLevel RequiredLevel, string? DateTimeBehavior);
 
     private static List<Entity> ReadTenantRows(IOrganizationService service, IReadOnlyList<Entity> expectedRows,
         Guid tenantId, CancellationToken ct)
