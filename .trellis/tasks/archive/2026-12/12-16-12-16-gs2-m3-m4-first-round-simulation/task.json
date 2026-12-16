@@ -15,7 +15,7 @@
   "branch": "codex/gs2-m3-m4-simulation-20261216",
   "base_branch": "codex/gs2-m3-m4-simulation-20261216",
   "worktree_path": null,
-  "commit": null,
+  "commit": "d1becb0f9b33e97e8eb55844e5317cfdc0d48478",
   "pr_url": null,
   "subtasks": [],
   "children": [],
