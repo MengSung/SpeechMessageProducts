@@ -1,4 +1,27 @@
-# GS2 M6 彩排報告｜第一輪模擬先行取證
+# GS2 M6 彩排報告｜第一輪模擬
+
+## 2026-12-16 12:35 Asia/Taipei (UTC+08:00)｜第一輪同版模擬結案
+
+整合版本 `554d8ecd27f1414e2bc03a3a6f3f538201fe9ae5` 包含 A 彩排頁、B 的 M3／M4 回執與 C 的 G3-0 種子驗證。以下覆蓋先前「待重跑」說明，舊回執保留。第一輪結果維持**待判定**，手機及使用者判定在第二輪。
+
+本次使用共同測試入口執行 Release 離線案例。分組、起訖、逐檔 TRX、雜湊和執行結果見 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\c-guard-1216-1153\m6\summary.json`，SHA-256 `A5D9A7B7E13E7ED1FB3C87B52F3BB4C319C1FFC2D843960F1625727C624E2903`。M3 的課程案例在步驟 2 重跑，兩次各自列示。
+
+| 步驟 | 狀態 | 實測及後續 |
+|---|---|---|
+| 1 | 離線已做 | M2 16、M3 59、M4 3、M5 118，合計 196／196。M3–M5 原有 LiveGS2 使用原線版本，這次沒有建立或清理測試教會。 |
+| 2 | 離線已做 | 課程名額競爭與二十教會併發、資源排空 5／5。同一測試 Channel 的 L2、T01 的 L3 及現場資源首末讀回列 R2-C-028。 |
+| 3 | Published 匯出及離線重播已做 | goodshepherd20 的十階段規劃均零操作、零待啟用鍵。原失敗與修正見下。表單與檢視 XML 獨立實機差分仍依 R2-C-023，construction、association 依 R2-C-001～003。 |
+| 4 | 離線已做 | test-tenant 與 LINE 清理契約 101／101。本輪沒有真實 L2 教會可回收，現場一小時清理與鄰戶基線列 R2-C-028，手冊操作列 R2-B-036。 |
+| 5 | 離線已做 | 就緒來源、Busy／Retry-After 及保留規則 15／15。測試站真實監控、排程與帳本仍待第二輪，見 R2-C-031 與 G5-4 原清冊。 |
+| 6 | 移第二輪 | R2-A-031、R2-C-029。未執行轉正式，仍需 D12 書面核准。 |
+
+### 步驟 3 的修正與複驗
+
+原始證據 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\c-guard-1216-1153\replay-fault.txt`。依 12/14 核定，只將 CR-B-010 新建的 `new_memberinvite.new_codeprotected` 稽核由 false 補成 true。原始建立計畫、前後快照及讀回路徑與 SHA-256 見 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\c-guard-1216-1153\audit-proof.json`。全量比對沒有其他差異，Memo(4000)、ApplicationRequired、欄位 ID 不變。初次離線投影無法證明 26 個關聯項，隨後部署器直接驗證原批次 93／93，缺項與待啟用鍵均為零。
+
+同輪匯出 `C:\ProgramData\SpeechMessage\evidence\gs2\solutions\2026-12-16\20261216-042348-5842761-c67749823b7144e6bdc38c04954a2c5b\receipt.json`，兩個方案及 metadata 均核對 SHA-256，後者為 `7AF95A2DF11976077AA4224B1BEDF6D9FEE18B8E8DDA22B2138E4F1E322A68CD`。以原部署器 G5ReplayChecklist 重播的計畫指紋見 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\c-guard-1216-1153\replay.json`。缺陷 `C:\ProgramData\SpeechMessage\lanes\gs2\彩排缺陷-M6.md` 的 M6-C-001 已重測。外部雙模型審查因供應商額度不足未完成。
+
+## 歷史回合
 
 2026-12-06 19:09 Asia/Taipei (UTC+08:00)｜只保存已執行的隔離重播與壓力案例，正式 M6 回合尚待。
 

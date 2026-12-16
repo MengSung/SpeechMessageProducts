@@ -125,3 +125,7 @@ F12 父訊息在 goodshepherd20 的唯讀登錄核對各零筆；原案、確認
 | 11 精確清場 | 14／14 | `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\m2-4ccacc67-20261216\MenuCleanupSessionTests\tests_net10.0_20261216092114.trx` | `EA2114A8A1A2182B3F63E322A5FF88C6B40E6799B424F90BC631EFAC2375833E` |
 
 本次為整合 SHA 上的離線合成測試，未連 D365、LINE 或銀行。原報告中手機與正式同輪權威／基線缺件仍照第二輪清冊，不因本次定向通過而改判。
+
+## 2026-12-16 12:35 Asia/Taipei (UTC+08:00)｜M6 同版回跑
+
+整合 SHA `554d8ecd27f1414e2bc03a3a6f3f538201fe9ae5`，步驟 4 啟用 1／1、8 無邀請碼送審 1／1、11 排空與精確清理契約 14／14。均為離線案例，未在此回合建立真實測試教會。完整分組 TRX 和 SHA-256 由 `C:\ProgramData\SpeechMessage\evidence\gs2\first-round\c-guard-1216-1153\m6\summary.json` 索引。F12 首次註冊移 R2-C-033，備份與基準教會依 R2-C-012、018，手機依 R2-C-019。第一輪模擬完成，維持待判定。
