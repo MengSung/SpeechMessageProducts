@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
 檔案整體說明
-目的與定位：好牧人 2.0 實作計畫 1.0 的 M2–M6 彩排逐步證據頁，由線 A 維護呈現程式，使用者可依每場腳本檢視負責線、測試版本、環境、測試教會資料生命週期、第一輪模擬結果與逐步證據。
+目的與定位：好牧人 2.0 實作計畫 1.0 的 M2–M6 彩排逐步證據頁，由線 A 維護呈現程式，使用者可依每場腳本先檢視由步驟資料自動計算的一眼總覽，再檢視負責線、測試版本、環境、測試教會資料生命週期、第一輪模擬結果與逐步證據。
 主要功能與流程：只讀同資料夾「實作進度資料-彩排.js」，以其 summaryFields 投影作為摘要唯一來源，逐筆顯示結果、負責線、第一輪模擬及先行取證時間、缺陷與報告，並顯示整合 SHA、環境、代碼段、測試教會建立／清理證據、剩餘工作、預估完成、第二輪判定項目與各步驟的分類、狀態及完整證據路徑。僅在新資料檔載入失敗時才載入線 C 舊進度資料的 rehearsals 摘要，畫面明示「舊資料（12/09 先行取證）」；該備援不含也不推論逐步證據。新檔已載入但格式錯誤時顯示錯誤，不讀舊資料。
 使用邊界與不變條件：本頁是唯讀靜態檢視，不連 D365、測試站、LINE、銀行或網路，不寫檔、不建立計時器、不持有外部資源。測試教會代碼及回執路徑只作證據索引，不代表未明載的操作已完成。所有資料文字插入 HTML 前均跳脫，外部路徑以純文字顯示，不當作連結或可執行內容。
 驗證方式：由 Test-GS2RehearsalProgress.cjs 載入真實資料及 renderer，核對五場唯一性、總覽與明細共享欄位、逐步列舉、載入備援條件與惡意 HTML 跳脫；另執行 Test-ProgressPage.cjs、JavaScript 語法與 UTF-8／CRLF 位元組檢查。本頁不將離線測試或摘要狀態宣稱為實機驗收。
@@ -16,13 +16,13 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Microsoft JhengHei","PingFang TC",system-ui,sans-serif}
 main{max-width:1200px;margin:0 auto;padding:16px 18px 60px}h1{font-size:24px;color:var(--blue);margin:4px 0}h2{font-size:19px;margin:20px 0 8px;border-bottom:2px solid var(--blue);padding-bottom:4px}
 .top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.links a{margin-left:12px;color:var(--blue);font-weight:700}.note{color:var(--mute);font-size:13px}.warning{display:none;background:#fdeeee;border:2px solid var(--bad);color:var(--bad);border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:700}.legacy{background:#fff4db;border:1px solid #d6931a;padding:10px;border-radius:8px;margin:10px 0}
-section,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}.field{overflow-wrap:anywhere}.field b{display:block;color:var(--mute);font-size:13px}.pill{display:inline-block;border-radius:999px;background:var(--blue);color:white;padding:1px 10px;font-weight:700}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:780px;background:white}th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--tint)}code{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--tint);padding:2px 4px;border-radius:4px}.steps{margin:0;padding-left:22px}.steps li{padding:7px 0;border-bottom:1px solid var(--line)}.evidence{margin:4px 0 0;padding-left:20px;color:var(--mute);font-size:13px}.status{font-weight:700}@media(max-width:640px){main{padding:12px 10px 40px}}
+section,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}.field{overflow-wrap:anywhere}.field b{display:block;color:var(--mute);font-size:13px}.pill{display:inline-block;border-radius:999px;background:var(--blue);color:white;padding:1px 10px;font-weight:700}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:780px;background:white}th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--tint)}code{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--tint);padding:2px 4px;border-radius:4px}.steps{margin:0;padding-left:22px}.steps li{padding:7px 0;border-bottom:1px solid var(--line)}.evidence{margin:4px 0 0;padding-left:20px;color:var(--mute);font-size:13px}.status{font-weight:700}.rehearsal-overview{background:var(--card);border:2px solid var(--blue);border-radius:12px;padding:14px;margin:14px 0}.rehearsal-overview h2{margin-top:0}.summary-sentence{font-weight:700}.bar-chart{display:grid;gap:8px}.bar-row{display:grid;grid-template-columns:90px 1fr 180px;gap:8px;align-items:center}.bar-track{display:flex;height:28px;border-radius:6px;overflow:hidden;background:#edf1f5}.bar-segment{display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;min-width:0}.bar-offline{background:#547da8}.bar-live{background:#2f9e6b}.bar-running{background:#d6931a}.bar-pending{background:#9aa7b3}.bar-mobile{background:#8a56b8}.bar-label{font-size:12px;color:var(--mute);white-space:nowrap}.legend-list{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none;font-size:12px}.legend-list span{display:inline-flex;align-items:center;gap:4px}.legend-dot{width:12px;height:12px;border-radius:3px;display:inline-block}.blockers{margin:8px 0 0;padding-left:20px}@media(max-width:640px){main{padding:12px 10px 40px}}
 </style>
 </head>
 <body><main>
 <div class="top"><h1>M2–M6 彩排逐步證據</h1><div class="links"><a href="實作進度.html">總覽</a><a href="實作進度-線A.html">線 A</a></div></div>
 <p class="note">摘要欄位與總覽共用同一份線 A 彩排資料及欄位投影。狀態只反映已找到的證據，不代表 90 最終判定。</p>
-<div id="warning" class="warning" role="alert"></div><div id="legacy" class="legacy" hidden></div><div id="content"></div>
+<div id="warning" class="warning" role="alert"></div><div id="rehearsal-overview"></div><div id="legacy" class="legacy" hidden></div><div id="content"></div>
 <script>
 (function(){
   'use strict';
@@ -36,14 +36,26 @@ section,.card{background:var(--card);border:1px solid var(--line);border-radius:
     var ids=['M2','M3','M4','M5','M6'];var owners={M2:'線 C',M3:'線 B',M4:'線 B',M5:'線 A',M6:'線 C'};
     document.getElementById('content').innerHTML=ids.map(function(id){var x=legacy.rehearsals[id]||{};return '<section id="'+id+'"><h2>'+id+'</h2><div class="grid"><div class="field"><b>負責線</b>'+esc(owners[id])+'</div><div class="field"><b>結果</b>'+esc(x.result||'未找到證據')+'</div><div class="field"><b>舊先行取證時間</b>'+esc(x.date||'未找到證據')+'</div><div class="field"><b>缺陷</b>'+esc(x.defects||'未找到證據')+'</div><div class="field"><b>報告</b>'+esc(x.report||'未找到證據')+'</div></div><p>新資料檔不存在，舊資料沒有本輪逐步清單。</p></section>';}).join('');
   }
+  function renderOverview(data){
+    var target=document.getElementById('rehearsal-overview');
+    if(!target||!data||typeof data.overview!=='function')return;
+    var summary=data.overview(data.rehearsals);var states=['電腦模擬已做','實機已做','進行中','尚未執行','第二輪（手機）'];
+    var css={'電腦模擬已做':'bar-offline','實機已做':'bar-live','進行中':'bar-running','尚未執行':'bar-pending','第二輪（手機）':'bar-mobile'};
+    var labels={'電腦模擬已做':'電腦模擬','實機已做':'實機','進行中':'進行中','尚未執行':'尚未執行','第二輪（手機）':'第二輪（手機）'};
+    var rows=summary.rows.map(function(row){var item=data.rehearsals.find(function(x){return x.id===row.id;});var total=row.total||1;var segments=states.map(function(state){var count=row.counts[state]||0;return count?'<span class="bar-segment '+css[state]+'" style="flex:'+count+'" title="'+esc(labels[state])+' '+count+' 步">'+count+'</span>':'';}).join('');return '<div class="bar-row"><b>'+esc(row.id)+'｜'+esc(item.title)+'</b><div class="bar-track">'+segments+'</div><span class="bar-label">'+esc(row.status)+'，共 '+total+' 步</span></div>';}).join('');
+    var total=summary.total,totalSteps=states.reduce(function(n,key){return n+total[key];},0);var totalSegments=states.map(function(state){var count=total[state]||0;return count?'<span class="bar-segment '+css[state]+'" style="flex:'+count+'" title="'+esc(labels[state])+' '+count+' 步">'+count+'</span>':'';}).join('');
+    var blockers=data.rehearsals.filter(function(item){return item.currentProgress;}).slice(0,3).map(function(item){return '<li><b>'+esc(item.id)+'：</b>'+esc(item.currentProgress)+'</li>';}).join('');
+    target.innerHTML='<section class="rehearsal-overview"><h2>一眼總覽</h2><p class="summary-sentence">'+summary.completed+' 場做完、'+summary.inProgress+' 場進行中、'+summary.notStarted+' 場未開始；手機 '+total['第二輪（手機）']+' 步排第二輪；最後更新 '+esc(data.lastUpdated)+'</p><div class="bar-chart">'+rows+'<div class="bar-row"><b>全部合計</b><div class="bar-track">'+totalSegments+'</div><span class="bar-label">共 '+totalSteps+' 步</span></div></div><ul class="legend-list">'+states.map(function(state){return '<li><span><i class="legend-dot '+css[state]+'"></i>'+esc(labels[state])+'</span></li>';}).join('')+'</ul><h3>現在卡在哪</h3><ul class="blockers">'+(blockers||'<li>目前沒有已記錄的卡點。</li>')+'</ul></section>';
+  }
   function render(){
     if(missing){showLegacy();return;}
     var data=window.GS2_REHEARSAL_PROGRESS;
     if(!data||!Array.isArray(data.rehearsals)||typeof data.summaryFields!=='function'){showWarning('新資料檔已載入但格式不合法，未使用舊資料備援。');return;}
+    renderOverview(data);
     var allowedResult=data.allowedResults||[];var allowedStatus=data.allowedStepStatuses||[];
     document.getElementById('content').innerHTML=data.rehearsals.map(function(item){
       var s=data.summaryFields(item);var paths=[['測試教會建立回執',item.tenantCreateEvidence],['測試教會清理回執',item.tenantCleanupEvidence],['缺陷檔',s.defectFile],['報告路徑',s.reportPath]];
-      var top=[['負責線',s.ownerLane],['整合 SHA',item.integrationSha],['執行環境',item.executionEnvironment],['測試教會代碼段',item.tenantCodeSegment],['第一輪模擬時間',s.firstRoundSimulationAt],['先行取證時間',item.preliminaryEvidenceAt],['結果',s.result],['阻擋缺陷',s.blockingDefects],['一般缺陷',s.ordinaryDefects],['剩餘工作',item.remainingWork],['預估完成',item.estimatedCompletion],['第二輪需使用者判定',item.secondRoundUserDecisions]];
+      var top=[['目前進度',item.currentProgress],['負責線',s.ownerLane],['整合 SHA',item.integrationSha],['執行環境',item.executionEnvironment],['測試教會代碼段',item.tenantCodeSegment],['第一輪模擬時間',s.firstRoundSimulationAt],['先行取證時間',item.preliminaryEvidenceAt],['結果',s.result],['阻擋缺陷',s.blockingDefects],['一般缺陷',s.ordinaryDefects],['剩餘工作',item.remainingWork],['預估完成',item.estimatedCompletion],['第二輪需使用者判定',item.secondRoundUserDecisions]];
       var steps=Array.isArray(item.steps)?item.steps:[];
       var list=steps.map(function(step){var valid=allowedStatus.indexOf(step.status)>=0;var evidence=Array.isArray(step.evidence)?step.evidence:[];return '<li><b>步驟 '+esc(step.step)+'｜'+esc(step.title)+'</b><br>'+esc(step.mode)+'　<span class="status">'+esc(valid?step.status:'未做')+'</span><ul class="evidence">'+(evidence.length?evidence.map(function(path){return '<li><code>'+esc(path)+'</code></li>';}).join(''):'<li>未找到證據</li>')+'</ul></li>';}).join('');
       var warning=[];if(allowedResult.indexOf(s.result)<0)warning.push('結果不在 90 §3 列舉值內');if(steps.some(function(step){return allowedStatus.indexOf(step.status)<0;}))warning.push('至少一個步驟狀態不合法');

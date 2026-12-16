@@ -53,7 +53,7 @@ thead th{background:#1f4e78;color:#fff}
 .axis .track{background:none;height:34px}
 .axis span{position:absolute;top:0;padding-left:3px;line-height:1.3;white-space:nowrap}
 .legend{font-size:12px;color:var(--mute);margin-top:8px}
-.legend i{display:inline-block;width:14px;height:10px;border-radius:3px;margin:0 4px 0 10px;vertical-align:middle}
+.rehearsal-overview{border:2px solid var(--blue);border-radius:12px;padding:14px;margin:10px 0;background:#fff}.rehearsal-overview h3{margin-bottom:4px}.summary-sentence{font-weight:700}.bar-chart{display:grid;gap:8px}.bar-row{display:grid;grid-template-columns:180px 1fr 130px;gap:8px;align-items:center}.bar-track{display:flex;height:28px;border-radius:6px;overflow:hidden;background:#edf1f5}.bar-segment{display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;min-width:0}.bar-offline{background:#547da8}.bar-live{background:#2f9e6b}.bar-running{background:#d6931a}.bar-pending{background:#9aa7b3}.bar-mobile{background:#8a56b8}.bar-label{font-size:12px;color:var(--mute);white-space:nowrap}.legend-list{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0;padding:0;list-style:none;font-size:12px}.legend-list span{display:inline-flex;align-items:center;gap:4px}.legend-dot{width:12px;height:12px;border-radius:3px;display:inline-block}.blockers{margin:8px 0;padding-left:20px}.legend i{display:inline-block;width:14px;height:10px;border-radius:3px;margin:0 4px 0 10px;vertical-align:middle}
 ul.log{margin:0;padding-left:18px;font-size:14px}
 small{color:var(--mute)}
 @media(max-width:900px){.cards{grid-template-columns:repeat(3,1fr)}.lanes{grid-template-columns:1fr}}
@@ -73,7 +73,7 @@ small{color:var(--mute)}
   <section><h2>計畫時程（W1＝2026-12-14；每格一個工作天）</h2><div class="gantt"><div class="gin" id="gantt"></div></div>
     <div class="legend">顏色：<i style="background:var(--gray)"></i>未開始<i style="background:var(--blue)"></i>進行中<i style="background:var(--amber)"></i>實機待補（已接 D365）<i style="background:var(--blue)"></i>實機待補（資料端未接）<i style="background:#3f8f6b"></i>完成（自動測試）<i style="background:var(--green)"></i>完成（實機）<i style="background:var(--purple)"></i>縮減<i style="background:#e3e8ee"></i>放假<i style="background:#f5eedc"></i>緩衝週<i style="background:var(--red);width:3px"></i>今天。週次是「最晚」時點，依賴完成就可以提早。</div></section>
   <section><h2>工作包（36 列）</h2><table><thead><tr><th>工作包</th><th>名稱</th><th>線</th><th>計畫週次（最晚）</th><th>狀態</th><th>開始</th><th>完成</th><th>提交</th><th>待補</th><th>報告</th></tr></thead><tbody id="pkgs"></tbody></table></section>
-  <section><h2>彩排（M2／M6 線 C；M3／M4 線 B；M5 線 A；使用者做最後判定）</h2><table><thead><tr><th>彩排</th><th>內容</th><th>負責線</th><th>預定</th><th>第一輪模擬</th><th>結果</th><th>缺陷（阻擋／一般）</th><th>報告與明細</th></tr></thead><tbody id="rh"></tbody></table><p><small id="rehearsal-source-note">「先行取證」與第一輪模擬時間分開列示。明細依各場彩排腳本逐步追溯至回執；稽核結果記在 90 §4 與協作資料夾的「稽核」子資料夾。</small> <a href="實作進度-彩排.html">查看 M2–M6 逐步證據</a></p></section>
+  <section><h2>彩排（M2／M6 線 C；M3／M4 線 B；M5 線 A；使用者做最後判定）</h2><div id="rehearsal-overview"></div><table><thead><tr><th>彩排</th><th>內容</th><th>負責線</th><th>預定</th><th>第一輪模擬</th><th>結果</th><th>缺陷（阻擋／一般）</th><th>報告與明細</th></tr></thead><tbody id="rh"></tbody></table><p><small id="rehearsal-source-note">「先行取證」與第一輪模擬時間分開列示。明細依各場彩排腳本逐步追溯至回執；稽核結果記在 90 §4 與協作資料夾的「稽核」子資料夾。</small> <a href="實作進度-彩排.html">查看 M2–M6 逐步證據</a></p></section>
   <section><h2>待補</h2><ul class="log" id="pending"></ul></section>
   <section><h2>進度紀錄（三條線合併，新的在上面）</h2><ul class="log" id="log"></ul></section>
 </main>
@@ -227,6 +227,15 @@ small{color:var(--mute)}
   /* 彩排摘要唯一來源是線 A 的彩排資料。舊 rehearsals 僅在新檔載入失敗時備援。 */
   var RH_OK = ['未開始', '進行中', '待判定', '不通過（修缺陷中）', '通過'];
   var rehearsalData = window.GS2_REHEARSAL_PROGRESS;
+  function renderRehearsalOverview(data) {
+    var target = document.getElementById('rehearsal-overview');
+    if (!target || !data || typeof data.overview !== 'function') return;
+    var summary=data.overview(data.rehearsals);var states=['電腦模擬已做','實機已做','進行中','尚未執行','第二輪（手機）'];var css={'電腦模擬已做':'bar-offline','實機已做':'bar-live','進行中':'bar-running','尚未執行':'bar-pending','第二輪（手機）':'bar-mobile'};var labels={'電腦模擬已做':'電腦模擬','實機已做':'實機','進行中':'進行中','尚未執行':'尚未執行','第二輪（手機）':'第二輪（手機）'};
+    var rows=summary.rows.map(function(row){var item=data.rehearsals.find(function(x){return x.id===row.id;});var segments=states.map(function(state){var count=row.counts[state]||0;return count?'<span class="bar-segment '+css[state]+'" style="flex:'+count+'" title="'+esc(labels[state])+' '+count+' 步">'+count+'</span>':'';}).join('');return '<div class="bar-row"><b>'+esc(row.id)+'｜'+esc(item.title)+'</b><div class="bar-track">'+segments+'</div><span class="bar-label">'+esc(row.status)+'，共 '+row.total+' 步</span></div>';}).join('');
+    var total=summary.total,totalSteps=states.reduce(function(n,key){return n+total[key];},0);var totalSegments=states.map(function(state){var count=total[state]||0;return count?'<span class="bar-segment '+css[state]+'" style="flex:'+count+'" title="'+esc(labels[state])+' '+count+' 步">'+count+'</span>':'';}).join('');var blockers=data.rehearsals.filter(function(item){return item.currentProgress;}).slice(0,3).map(function(item){return '<li><b>'+esc(item.id)+'：</b>'+esc(item.currentProgress)+'</li>';}).join('');
+    target.innerHTML='<div class="rehearsal-overview"><h3>一眼總覽</h3><p class="summary-sentence">'+summary.completed+' 場做完、'+summary.inProgress+' 場進行中、'+summary.notStarted+' 場未開始；手機 '+total['第二輪（手機）']+' 步排第二輪；最後更新 '+esc(data.lastUpdated)+'</p><div class="bar-chart">'+rows+'<div class="bar-row"><b>全部合計</b><div class="bar-track">'+totalSegments+'</div><span class="bar-label">共 '+totalSteps+' 步</span></div></div><ul class="legend-list">'+states.map(function(state){return '<li><span><i class="legend-dot '+css[state]+'"></i>'+esc(labels[state])+'</span></li>';}).join('')+'</ul><h3>現在卡在哪</h3><ul class="blockers">'+(blockers||'<li>目前沒有已記錄的卡點。</li>')+'</ul></div>';
+  }
+  if (rehearsalData && Array.isArray(rehearsalData.rehearsals) && typeof rehearsalData.overview === 'function') renderRehearsalOverview(rehearsalData);
   var rehearsalRows = rehearsalData && Array.isArray(rehearsalData.rehearsals) && typeof rehearsalData.summaryFields === 'function' ? rehearsalData.rehearsals : null;
   var rehearsalSourceNote = document.getElementById('rehearsal-source-note');
   if (!rehearsalRows && window.GS2_REHEARSAL_SOURCE_MISSING === true) {

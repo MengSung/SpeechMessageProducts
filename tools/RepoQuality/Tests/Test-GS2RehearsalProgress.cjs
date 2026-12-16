@@ -50,6 +50,18 @@ test('彩排資料包含 M2–M6 唯一列且摘要欄位完整', () => {
   assert.equal(data.rehearsals.find(item => item.id === 'M6').steps.find(step => step.step === '6').mode, '未分類（腳本原文未標註【模擬】或【手機】）');
 });
 
+test('一眼總覽的場次與橫條數字由步驟狀態自動計算', () => {
+  const overview = data.overview(data.rehearsals);
+  assert.equal(overview.completed, 2);
+  assert.equal(overview.inProgress, 2);
+  assert.equal(overview.notStarted, 1);
+  assert.equal(overview.total['第二輪（手機）'], 16);
+  assert.equal(overview.total['進行中'], 1);
+  assert.equal(overview.total['電腦模擬已做'] + overview.total['實機已做'] + overview.total['進行中'] + overview.total['尚未執行'] + overview.total['第二輪（手機）'], 47);
+  for (const item of data.rehearsals) assert.ok(item.currentProgress && item.currentProgress.includes('更新：'));
+  assert.match(overviewPath, /實作進度/);
+});
+
 test('總覽與明細摘要欄位都取自相同的彩排資料投影', () => {
   for (const field of ['summaryFields', 'ownerLane', 'firstRoundSimulationAt', 'preliminaryEvidenceAt',
     'blockingDefects', 'ordinaryDefects', 'defectFile', 'reportPath']) {
@@ -78,6 +90,9 @@ test('兩頁將彩排文字安全輸出且逐步證據只由資料檔提供', ()
   assert.match(detail, /replace\(\/\[&<>"'\]\/g/);
   assert.match(overview, /var esc = function \(t\)/);
   assert.match(detail, /item\.steps/);
+  assert.match(detail, /目前進度/);
+  assert.match(detail, /bar-track/);
+  assert.match(overview, /bar-track/);
   assert.match(detail, /esc\(path\)/);
   assert.match(detail, /esc\(field\[1\]\)/);
 });
