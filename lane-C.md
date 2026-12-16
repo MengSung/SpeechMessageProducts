@@ -87,3 +87,7 @@ goodshepherd20 Deployment CLI `verify`：phase 10、phase 12-platform、phase 13
 
 2026-12-16 09:22 Asia/Taipei (UTC+08:00)｜線 C 最新候選守門
 最新線 C HEAD `4ccacc67a93df3c55a1bc7179c835c5a6c976f95`，base 整合 SHA `440186001849970a45f8edf76cd10f1feba6f421`。最新候選透過共同安全啟動器完整串行執行 27 個測試專案，32 份 TRX 合計 17,724 通過、0 失敗、52 未執行（F12 歷史證據閘門，未計通過），完整索引 `wp-reports/GS2-C-結案整合與全方案守門-20261216.md` 引用的絕對路徑 `D:\音訊科技產品\系統平台\SpeechMessageProducts\.worktrees\gs2-lane-c\artifacts\test-results\gs2-r1-integration-4ccacc67-20261216\final-summary.json`，SHA-256 `b9f117b6e92efa791711ba247c465747d84d940570993560d472a85facf01af4`。M2 步驟 4／8／11 同 SHA 離線 16／16，完整路徑與 TRX SHA 在 `wp-reports/GS2-M2-彩排報告.md`。線 B M3／M4 owner 同 SHA 報告尚未到齊，M6 待其提交後依序重跑；F12 父 Action 未註冊／啟用與六項現場證據未完成，第一輪仍進行中。外部雙模型審查因供應商額度不足未完成。
+
+
+2026-12-16 09:25 Asia/Taipei (UTC+08:00)｜本次結案整合與 M2 回執推送讀回
+線 C `d06829b9e0dea9601ce976a54229ea0f763709c2` 已依 02 §5.2 fast-forward 推送整合遠端，遠端與共享工作樹讀回同 SHA，工作樹乾淨；合併鎖按 Claude 裁示保留。M2 步驟 4／8／11 在此 SHA 離線定向 16／16，0 失敗／略過。27 專案串行全方案 17,724／17,724 執行通過，0 失敗、52 未執行（F12 歷史閘門，不計通過）。完整摘要與報告路徑在前述結案守門回執。M6 尚未依序重跑，線 B M3／M4 owner 報告待補；F12 父 Action／六項實機證據未完成，第一輪仍進行中。
