@@ -1,0 +1,13 @@
+{
+  "id": "gs2-navigation-proposal",
+  "title": "好牧人 2.0 導覽區域與實體分類提案",
+  "status": "completed",
+  "complexity": "M",
+  "risk": "low",
+  "domain": "frontend",
+  "currentPhase": "completed",
+  "nextAction": "分類提案供使用者評估，未進行實機變更",
+  "createdAt": "2026-12-17T06:50:22Z",
+  "branch": "1.0.3.0.GoodShepherd2.0.SecondRound.Worktree",
+  "completedAt": "2026-12-17T07:21:28Z"
+}
