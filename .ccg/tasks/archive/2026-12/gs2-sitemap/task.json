@@ -1,0 +1,13 @@
+{
+  "id": "gs2-sitemap",
+  "title": "好牧人 2.0 測試組織新增十個導覽區域並保留原有入口",
+  "status": "completed",
+  "complexity": "L",
+  "risk": "high",
+  "domain": "deployment",
+  "currentPhase": "completed",
+  "nextAction": "已發佈並核對測試導覽，保留原圖與驗收證據，無待套用變更",
+  "createdAt": "2026-12-17T07:29:57Z",
+  "branch": "1.0.3.0.GoodShepherd2.0.SecondRound.Worktree",
+  "completedAt": "2026-12-17T08:35:16Z"
+}
