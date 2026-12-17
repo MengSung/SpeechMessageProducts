@@ -1,0 +1,13 @@
+{
+  "id": "gs2-mobile-pilot-study",
+  "title": "好牧人手機第二輪百人小組教會試用研究與圖解",
+  "status": "completed",
+  "complexity": "M",
+  "risk": "medium",
+  "domain": "documentation",
+  "currentPhase": "completed",
+  "nextAction": "已交付研究與文件，實際手機、測試組織與金流驗收留待實作階段",
+  "createdAt": "2026-12-17T07:07:12.8156602Z",
+  "branch": "1.0.3.0.GoodShepherd2.0.SecondRound.Worktree",
+  "completedAt": "2026-12-17T08:12:18.5491678Z"
+}
