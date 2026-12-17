@@ -1,0 +1,13 @@
+{
+  "id": "create-second-round-worktree",
+  "title": "建立好牧人第二輪工作樹",
+  "status": "completed",
+  "complexity": "S",
+  "risk": "low",
+  "domain": "git",
+  "currentPhase": "completed",
+  "nextAction": "無",
+  "createdAt": "2026-12-17T01:12:37.6828371Z",
+  "branch": "1.0.3.0.GoodShepherd2.0.SecondRound.Worktree",
+  "base": "e0ecea180c469c0e7f1954b1c52061d434cfa6ab"
+}
