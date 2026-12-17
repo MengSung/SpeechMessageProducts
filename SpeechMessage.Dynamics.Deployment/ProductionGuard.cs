@@ -2,6 +2,7 @@
 檔案整體說明
 目的與定位：部署CLI在任何命令分流及連線之前執行的正式組織關卡，不把白名單或plan雜湊當授權；seed-gs2 是測試組織寫入，明確歸入已知寫命令表。
 主要流程：讀唯一org與production旗標，查catalog並拒絕測試專用命令，正式寫入再讀一行名稱確認。
+好牧人導覽命令一律禁止正式環境，只有明確指定套用的模式才計入寫入；其餘不合法語法由命令本身拒絕。
 G2 舊列補鍵、C-016 圖示命令、F12 最小角色指派及本次 F12 失敗角色精確回收均限測試組織，僅套用計為寫入；F12 命令只准 goodshepherd20 並於正式組織連線前拒絕。G3 固定續作為測試專用寫入，在建立正式連線前拒絕。
 連線後邊界：goodshepherd20、construction、association 即使為 test，也必須由 SDK 讀回精確
 UniqueName 與非空 OrganizationId；正式組織維持原本不分大小寫的名稱比對，goodshepherdback
@@ -54,7 +55,7 @@ internal static class ProductionGuard
         if ((organization.Kind == "production") != production) throw Invalid();
         if (production)
         {
-            if (args[0] is "smoke" or "shadow" or "live-check" or "ui-export" or "gs2-fs-publish" ||
+            if (args[0] is "smoke" or "shadow" or "live-check" or "ui-export" or "gs2-fs-publish" or Gs2Navigation.Command ||
                 args[0] == DeploymentCli.F12MinimalRoleGrantCommand ||
                 args[0] == DeploymentCli.F12FailedRoleCleanupCommand ||
                 args[0] is DeploymentCli.ChannelSlotIconPlanCommand or DeploymentCli.ChannelSlotIconApplyCommand or DeploymentCli.ChannelSlotIconVerifyCommand ||
@@ -85,7 +86,8 @@ internal static class ProductionGuard
     }
     /// <summary>所有已知寫入列在同一處；後續新增命令須明確加入，不能用「非唯讀」猜測未知命令。</summary>
     internal static bool IsWrite(string[] args) => args.Length > 0 &&
-        (args[0] is "apply" or "rollback" or "switch" or "smoke" or "shadow" or "ui-import" or "gs2-fs-publish" or
+        (args is [Gs2Navigation.Command, "apply", ..] ||
+         args[0] is "apply" or "rollback" or "switch" or "smoke" or "shadow" or "ui-import" or "gs2-fs-publish" or
             "protect-token" or "assign-channel" or "complete-created-audit" or "live-check" or DeploymentCli.F12MinimalRoleGrantCommand or DeploymentCli.F12FailedRoleCleanupCommand or Seed.Gs2SeedDeployment.CommandName or DeploymentCli.ChannelSlotIconApplyCommand or Schema.SchemaDeploymentCli.G3ApplyObservedRemainingCommand ||
             args[0] is "church-defaults" or Legacy.LegacyKeyBackfillCli.CommandName &&
             args.Contains("--apply", StringComparer.Ordinal));

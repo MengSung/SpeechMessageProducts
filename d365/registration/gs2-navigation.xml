@@ -1,0 +1,191 @@
+<!--
+檔案整體說明
+目的與定位：好牧人測試組織的十區導覽清冊，來源為核定提案，僅包含本次新增的入口，不是完整站台地圖。
+主要功能與流程：部署程式按區域、群組及實體順序產生原生導覽，區域檔名由 id 推導，sha256 和 iconHash 核對區域與實體 PNG。
+使用邊界與驗證：designColor 僅記錄設計色，未支援的底色不傳送。清冊不含角色指派、租戶或業務紀錄，不能用於授權。
+修改後需重審唯一的實體名稱、各圖示雜湊及測試環境限定條件，並執行離線重跑與舊區保留測試。
+-->
+<Navigation>
+  <Area id="care" title="會友牧養" designColor="#246753" sha256="5CFA31EBCF3757091FBF5CF52ACDDAA8966C1B1303391ADAA0D766388241A2D6">
+    <Group title="註冊與分組">
+      <Entry entity="new_memberinvite" title="成員邀請" iconHash="7CAEA89C3B7D5791842F0C46D6DD56B6D6883FBC6312232C7274A894CF5E7123" />
+      <Entry entity="new_memberdraft" title="註冊草稿" iconHash="D04F657D80C00FC3334C8EB6BB5874E3D6DEC982523AFABEE7367EF27A8A7450" />
+      <Entry entity="new_importjob" title="匯入批次" iconHash="D76B056C8CD4F41105F1D9B96B9CD4A317D1BB9CE380465B1FD0AB143E348192" />
+      <Entry entity="new_pastoralnode" title="牧養節點" iconHash="B7958CF51E74EB1C45033B1B9BF897A115D1127922F4F8823AB2F276033A9BE0" />
+    </Group>
+    <Group title="出席與週報">
+      <Entry entity="new_gs2weeklysnapshot" title="小組週報快照" iconHash="295FC780D568867E57CC2C1CC20F1038B7D9AC14C8FE45DEE216121B7A034754" />
+      <Entry entity="new_gs2proxyattendanceaudit" title="代登出席稽核" iconHash="CE2C151A732EB6A756675568BB3A80E3911C38F511AB1876A5A35749121653AB" />
+    </Group>
+    <Group title="關懷與代禱">
+      <Entry entity="new_caretask" title="關懷任務" iconHash="D4D7747D1C4D2AF7B8078D93FF20992FF6AE7BC51871E0E5A757DCEF78AE7A38" />
+      <Entry entity="new_carelog" title="關懷紀錄" iconHash="E2EC7F4009EAFCA492CF63DE9AC2FF588F759B503F6C792C8E0DE130C93E8104" />
+      <Entry entity="new_gs2prayersubmission" title="代禱原事件" iconHash="EB60BD99757CF6BA6472BCC3E2346718984BB32B206DB38D8CB334A7AA28D810" />
+      <Entry entity="new_caredeliveryoutbox" title="關懷派送意圖" iconHash="B9161DB063E46140F0BECDE2DC22F200FEAFA9ACA7A99E531274710DBA392085" />
+      <Entry entity="new_gs2prayerwindow" title="代禱去重視窗" iconHash="F5FBB875A2FA0075DAF9FE258E6703779E56F9943CAF259AE5BEBE8FF40C5378" />
+    </Group>
+    <Group title="靈修與經文">
+      <Entry entity="new_verse" title="經文庫" iconHash="D7418A01DBA5ED955F9D1C7DC7ED15374C3912DF3143000F54E1D0482307DED7" />
+      <Entry entity="new_gs2versehistory" title="經文歷史" iconHash="000B3209764EC0C08EC30AD6DA567B1B80DD111089A0EE2A5DFE8120ABA0136F" />
+      <Entry entity="new_gs2versereceipt" title="經文原事件收據" iconHash="6EE6DB68D1ED4B8B758B794A858B58C0895BD99E199B2BB336ADA8B10AE5800F" />
+    </Group>
+  </Area>
+  <Area id="study" title="課程裝備" designColor="#6546A2" sha256="5A36AA0CE69D7556D2E07E88D9BEE8F7DE866AC2DDF9B4FA041D4D6FED373540">
+    <Group title="課程資料">
+      <Entry entity="new_gs2courseauthority" title="課程資料查核" iconHash="90FF08636798F97970AD126FB82A9390C01F730160C4019B8D1F4F2C8C3C9D1C" />
+    </Group>
+    <Group title="報名與名額">
+      <Entry entity="new_gs2courseenrollment" title="課程報名名單" iconHash="A8D1781BC4A02C42A67E29C1CC4426D8267C6182FF896A8DD9BECA98683D19A6" />
+    </Group>
+    <Group title="學員與學籍">
+      <Entry entity="new_gs2studentauthority" title="會友學籍查核" iconHash="6153CDA8D967716C80A5DA7A3C6B3F2FAB267EE29DE314C1ACB3BA6203A979A2" />
+    </Group>
+  </Area>
+  <Area id="offering" title="奉獻收費" designColor="#95530B" sha256="D092E503197B5FEBD967FA94DBAAFB6F072DF2BDFACE8EA864F43D6120302CCE">
+    <Group title="奉獻設定">
+      <Entry entity="new_offeringcategory" title="奉獻類別" iconHash="6D3E65E7DB6E05DC8516D146D1242123E5987FA382B617666D48AC57A1BC77D2" />
+    </Group>
+    <Group title="人工代登">
+      <Entry entity="new_gs2offeringcashdraft" title="奉獻代登草稿" iconHash="51A29C999979A315EB58A78E304A6F5651704D3E00D72BE60939F5ED5B317752" />
+    </Group>
+    <Group title="刷卡查核">
+      <Entry entity="new_gs2offeringintent" title="會友奉獻原單" iconHash="32BEBA4AF37723D9B483EC8F2B8503339D05AD1B42DD30D333264877E1B676BD" />
+    </Group>
+  </Area>
+  <Area id="news" title="公告互動" designColor="#006B86" sha256="7D6558257AF9052E8000075E334FAE5211227CACC31AF96DBA208F39ACEF1A54">
+    <Group title="公告與祝福">
+      <Entry entity="new_bulletin" title="佈告" iconHash="4D2AE120325F9F76154C29A308374B23668B26F420A55F424B041F484FA13ADB" />
+      <Entry entity="new_greetinglog" title="祝福紀錄" iconHash="3AFB9EBF3C728D82D12C99D90467D6FB14A4A2D5AD5020CEF7C73F17FAF7E34B" />
+      <Entry entity="new_greetingdailycap" title="每日祝福額度" iconHash="8F0A58C41DD9BC685C56FFC31AD3A243B8876118D56E8CE9209D15D24F6CEC1B" />
+    </Group>
+    <Group title="發送追蹤">
+      <Entry entity="new_sendrecord" title="發送紀錄" iconHash="E50E2084A2E0106484F77583F9B36B1C8140713D970D216F6A72712D13E8E66C" />
+      <Entry entity="new_outboundtask" title="送出工作" iconHash="320D0C8628924193C65D6D6787B43CCA64AF484993593F9009FFEFD17CD6D05C" />
+    </Group>
+    <Group title="問卷與跟進">
+      <Entry entity="new_survey" title="教會問卷" iconHash="0B10730A2C2AE2A14B0F166C7494A358A271F07DA50F10448534C4C9682EE701" />
+      <Entry entity="new_surveyhandraise" title="問卷具名舉手" iconHash="D50666D1F8DDD85FB55882A1F1C6E72B00FC6E62DDE44706BE30E6E762707668" />
+    </Group>
+    <Group title="匿名分析">
+      <Entry entity="new_surveyanswer" title="匿名問卷答案" iconHash="000B4176DC050FE28E89B18C6F27E263F4E95E250E61ABF096004E10F2918AE7" />
+    </Group>
+  </Area>
+  <Area id="events" title="活動場地" designColor="#AA482A" sha256="35D51228F9901F7232436031D58CF90B650EDBE335EA502DBF79085C623AB8AC">
+    <Group title="活動與提醒">
+      <Entry entity="new_calendarevent" title="行事曆事件" iconHash="8D8C0B991ECA6BCAF1B719476093E35CE5D5219F8C2DE686557B7AFBC417422C" />
+      <Entry entity="new_eventreminder" title="提醒" iconHash="59D8B7A500E1E6ED18609C38F3C71E75342889C8FA0C19E461AF53A6C91ED85A" />
+      <Entry entity="new_reminderdispatch" title="提醒派送" iconHash="E41C3F39F9C5598C9A8DBCA3E943145C732FECD9F6D19122AC8DA63CEE20457E" />
+    </Group>
+    <Group title="場地借用">
+      <Entry entity="new_venue" title="場地" iconHash="679625CAC4A9AA65C94DB4F5E4BF5F69D546D797EF04478FC2FFAF7A72D32A08" />
+      <Entry entity="new_venuebooking" title="場地借用" iconHash="48B771F402002142720B177EC9DE41862E6DAB1A2F25FCF366A43BA246DF501B" />
+    </Group>
+    <Group title="借用查核">
+      <Entry entity="new_venueslotlock" title="場地時段鎖" iconHash="15285DC6A501F69754D5338A95429B1135E5889A589A09A1844CEB425A953E94" />
+      <Entry entity="new_venueintent" title="場地派送意圖" iconHash="F00C969772987F8540FA963151AC465527C318C94E0AEFEDCCA1A19B6173B3A4" />
+    </Group>
+  </Area>
+  <Area id="service" title="服事排班" designColor="#435AA2" sha256="72A59CE27167B050EAD604E1FE4D45A71D00749787AC9CD535E844FFB1A87F8A">
+    <Group title="團隊與職務">
+      <Entry entity="new_serviceteam" title="服事團隊" iconHash="153D8088F1363E62E6458652F372BA0273133F134F6AE17D5DC8B152940897AA" />
+      <Entry entity="new_serviceteammember" title="服事團隊成員" iconHash="8144AA9A055C5BF0228421525544485EE1C9A684D2697CB1534D95059AA4A2CD" />
+      <Entry entity="new_servicerole" title="服事項目" iconHash="C764AC90977F07998459998D6D6E9B4CB2D004351BCF40FDCD073D05DB912433" />
+    </Group>
+    <Group title="排班與遞補">
+      <Entry entity="new_serviceschedule" title="主日排班" iconHash="466C11BDDE735B990F094FF40D45BD316E669A1F803C0B0796ABEC3E6B11D3D3" />
+      <Entry entity="new_serviceslot" title="服事名額" iconHash="675DBF6E10403556629B790602701A56EB810A99A2B0B7AD1D2D629940E789FC" />
+      <Entry entity="new_slotcandidate" title="服事候選人" iconHash="8D7A4A47806304805A52ECDB87B9F9E21AC02254EFB4470240A473905784BE9E" />
+      <Entry entity="new_blockeddate" title="無法服事日期" iconHash="1EBEF67CA51B0FB8423D4CC73916E10DAF0C48CA0C157B21B02DDA39EAEFA81A" />
+    </Group>
+    <Group title="排班限制">
+      <Entry entity="new_conflictgroup" title="互斥群組" iconHash="156B70D6792BBA8660C7D32CE9A3B315CF576170783C28BFB990652C8F8DEBC8" />
+      <Entry entity="new_conflictmember" title="互斥成員" iconHash="65E6A170F9D58612BD541F364029871313C7CFA980A81706C514836BE8115A4B" />
+    </Group>
+    <Group title="服事追蹤">
+      <Entry entity="new_servicehistory" title="服事紀錄" iconHash="B376B447DF2FB9739AA20CB14A779B437D79BF630B12BA4605AB1BFCD1013B1C" />
+      <Entry entity="new_serviceinvitationreceipt" title="服事邀請事件收據" iconHash="6BF30A118130633D4080119FAC2EDD6A8356C3E402F70493D61192FDA8A16BEE" />
+    </Group>
+  </Area>
+  <Area id="staff" title="同工差勤" designColor="#99365F" sha256="5D2DA2917C731F7CBF8C52C268FAAA3D2E22E29D1EE21D8F4D8EA96EAC68C3C1">
+    <Group title="同工與工時">
+      <Entry entity="new_staffprofile" title="同工檔" iconHash="AEDAA6FD6B1A440BE35BF70B3081D231DE6C005F130284F5DBCB4DBE111F7F38" />
+      <Entry entity="new_workschedule" title="班表" iconHash="EF6E7E117D34A335BBC766D9667F73B71400903EA5DF3F310BF232A72B6F873B" />
+      <Entry entity="new_calendarday" title="工作日曆" iconHash="FDBE5F6BDBFE020B8D6727956DF7291F3F81BCE8AD3663943E8461321546329F" />
+    </Group>
+    <Group title="請假與出差">
+      <Entry entity="new_leaverequest" title="請假出差單" iconHash="4893DE2C0BD1D963285BA755EDFB340F117A37E8A438027D29DDD2580A2BC01D" />
+      <Entry entity="new_leavedetail" title="請假每日明細" iconHash="6BF4A70B72EB611626A2C0E40FBCB77754E317C995407548DA33BA3221CFA881" />
+      <Entry entity="new_leaveattachment" title="差勤附件權威" iconHash="AD6454887808347A5530E748809352929BC345A6759C77240B0BF359C8E5289A" />
+    </Group>
+    <Group title="假別與額度">
+      <Entry entity="new_leavetype" title="假別" iconHash="524A3481F4EEF8B10C35556BFF08E3B37CCFC337586105D815D8F9A37DFC9216" />
+      <Entry entity="new_leaveledger" title="假勤額度帳" iconHash="4EC1F94D31E477E10A5ADD661F97011B36C496251F9F0CFA6681D8E8BFDDEC6D" />
+    </Group>
+    <Group title="簽核查核">
+      <Entry entity="new_leavef9receipt" title="F9 差勤決定收據" iconHash="010C2BB0DCAE872486F4E66F977409357B53E15F152F0DC2CFF8EA107A4B57B5" />
+      <Entry entity="new_leaveoutbox" title="差勤派送意圖" iconHash="AB3BF31D48D9F1CED1426EA3231B8FF92D11D13BCE20CA266CD36EF39D28AB9E" />
+      <Entry entity="new_leavescopefence" title="請假範圍鎖" iconHash="6BDB68F09183CD8862868B6791DCFDA53E97C78AABBCBD7D38B20FA72CD2958D" />
+    </Group>
+  </Area>
+  <Area id="church" title="教會管理" designColor="#46596E" sha256="58183FAA87C9FE3B18660E90A8257A3D5C2D4EEFEF9FD639D82832AB53197FA7">
+    <Group title="教會設定">
+      <Entry entity="new_tenantsetting" title="教會設定" iconHash="16FFC64EA805F18BAE1EA3540D35024EF902BBB032247397FB9F89C4E8A1B3DD" />
+      <Entry entity="new_localizedtext" title="教會文字覆寫" iconHash="EB2CBCF1F890FD36D481AD118A3AEBE31D7BECAE9CBA3F6CACA3A0014D85B576" />
+      <Entry entity="new_menuset" title="宮格組" iconHash="0DAC7DAC1B959CDEFAB1AED4875F3015934B7AD05D082122AE8EDBF2B60E6251" />
+    </Group>
+    <Group title="角色授權">
+      <Entry entity="new_role" title="角色" iconHash="268842CD90BFE53F2D692B43D79740DBF78BFE598CB646610E195A2CEDB79831" />
+      <Entry entity="new_rolepermission" title="角色權限" iconHash="3EFD890BE1402003AD24730644E9320A17C2EDA883FB39EC6FE32F0D6A9021CB" />
+      <Entry entity="new_roleassignment" title="角色指派" iconHash="965E7E3CD260D464BCC440914755DE393E4622D106953627067FB337EEDDF0FA" />
+    </Group>
+    <Group title="審核與稽核">
+      <Entry entity="new_approval" title="審核單" iconHash="537DA07B0EDE3888C04E13443AA18EDA386CB15B23BDC0614FD4516E2F0003A7" />
+      <Entry entity="new_auditentry" title="修改紀錄" iconHash="84B08F6DEE76C15CEC7BDB8FA37F99639506F4EB167E03DCE01C99C8B7198A5D" />
+      <Entry entity="new_inviteredeemfailure" title="邀請兌換失敗" iconHash="A958DD01302ED1490514481332826DFEC71B9A7AAEC151B1F04FB5CE1C7CDBFE" />
+    </Group>
+  </Area>
+  <Area id="platform" title="平台營運" designColor="#144F79" sha256="1161CF991C3C993D08C1EDE9BD547BC229A7A26438858EFCA20658F13AEA0143">
+    <Group title="開通與頻道">
+      <Entry entity="new_tenantapplication" title="開通申請" iconHash="E44CA1348C6E5F1B0CAAA8100B8974AA966C4E4BF798DB4DD29D2C9914AD1841" />
+      <Entry entity="new_linechannel" title="LINE 頻道" iconHash="929ABD6D8FCB1F0F3B01A39FCE6A8CBCBC715A0430B525CCD2C05D25DF70E4E2" />
+      <Entry entity="new_channelslot" title="Channel名額" iconHash="187A3FAE58BFA82E7EE05DFC339417E4D7E6481B58C0B29B3AE1F468D248C5C6" />
+      <Entry entity="new_slotrequest" title="LINE 頻道名額申請" iconHash="C54FFA9106F29C4695B9F9D854BDE9B3615B76F98448417E84FA77046FDA9012" />
+      <Entry entity="new_slotallocationlock" title="名額配發鎖" iconHash="599BCA4FE73E66F1DB1A00EEA6692B1A18065D95B1B14C7C2D14A54A27F7CF1D" />
+    </Group>
+    <Group title="用量與額度">
+      <Entry entity="new_quotamonth" title="月額度" iconHash="E4A82DA6FD644BE9790C9C57AEC5341DD0AA3B4774E0F299B0F0A37DFCC15758" />
+      <Entry entity="new_quotaledger" title="點數帳" iconHash="744CE084A1C5EB04A09291EF33AB5AB3F6F2F93AAD56F9FD99846138AD6C1ADE" />
+      <Entry entity="new_platformquotasnapshot" title="用量快照" iconHash="52AB57E8A7DA48A3F56591BD6E93E8E8073CAA61AD1A4472C6E1A8D72814B454" />
+      <Entry entity="new_quotaoutbox" title="門檻待送" iconHash="68839890BAAA076DA05507462A3F50080B292EB6314F11D54F14A9006FE2DC8D" />
+      <Entry entity="new_gs2operationssnapshot" title="營運快照" iconHash="8966692BBCFAF5D0C2AD572812BEFD51B54A30C5620DE87A54CDD3C29AE6BC05" />
+    </Group>
+    <Group title="測試建戶">
+      <Entry entity="new_testinvite" title="測試租戶邀請" iconHash="F3DFD40ED1B8BDC676C0A09FDFC384194212A6A4DE9BC091005F6A9936922F6C" />
+      <Entry entity="new_f12reservation" title="測試建戶保留" iconHash="4C63A91CFD57E9B3B8307D0650F682AB1A62A5A0A658D23F02426D663F8E1567" />
+      <Entry entity="new_f12roundgrant" title="測試建戶回合核定" iconHash="75CDDC0A6509EB953E2C9E9E31C2923241AC6B871569EA88026E6FEF5128AC45" />
+      <Entry entity="new_f12clockauthority" title="測試建戶權威時鐘" iconHash="07E4E96DA50A617D7DF86F9C896ADF016394DF335DF4BCC390074858C57E6952" />
+      <Entry entity="new_f12execute" title="F12 執行權限標記" iconHash="3A58C7BD6E9D84994AA45AE764E1A6F76130DC75A0204BC2B5E5AF26F30318CB" />
+    </Group>
+  </Area>
+  <Area id="billing" title="訂閱帳務" designColor="#753D76" sha256="7D81DD61B4210D52BBA4BD4985A02F5E941751203FCF8F9ED319E7BCC44DAFED">
+    <Group title="啟用與月結">
+      <Entry entity="new_billingcontact" title="帳務聯絡人" iconHash="4E91076E0C744EEDFB20D4E3E9EFB6F360D7B481D0389A8089D354CCEBE68FC2" />
+      <Entry entity="new_paymentintent" title="教會啟用付款" iconHash="A29504DC6919E683FF749F27711805B21BA67F36B29897BA46BFC24A24299A08" />
+      <Entry entity="new_billingperiod" title="帳期" iconHash="F2B0FDD54FF63BDEC51EA31F557C0CD7D1CC8CBBCAA33884C7970C38DEC57935" />
+      <Entry entity="new_billingcharge" title="應收明細" iconHash="C0D2241D6224833DD8ACCD885ADA96DD45FC4703120B2B5886897A84184F8B2A" />
+    </Group>
+    <Group title="扣款與異常">
+      <Entry entity="new_paymentattempt" title="教會月費扣款" iconHash="352889D7DA8E7E643D815A754B0685A23C93F3F5C6E37352136A1EE383FDF9D2" />
+      <Entry entity="new_gs2billingincident" title="帳務異常收據" iconHash="04BF1A8A2C669B3EB987596C512086D183D63E24FB18D324A9666FDC05D06DC9" />
+      <Entry entity="new_gs2billingjob" title="帳務耐久工作" iconHash="F470AE97F2767B7D033D2D2AC2931E125610677952E76506E3C54A9D2DB716BF" />
+      <Entry entity="new_gs2billingeventoutbox" title="帳務事件外送佇列" iconHash="BE5A05D9896F07E496F5F7546E8AE10F6FB34D996A31EE440C8A2B429DA74B2E" />
+    </Group>
+    <Group title="試用轉換">
+      <Entry entity="new_gs2trialjob" title="試用排程工作" iconHash="27ABE6385DE5E9364EEE3EC6F9F01F0AEF9E72F805C9E0B69CA346558DC84490" />
+      <Entry entity="new_gs2trialclaim" title="試用生命週期占用" iconHash="21E021CA5471F981E260550CF8E95BB41D0F14EF25D35521EAA55756A545EBB0" />
+      <Entry entity="new_gs2menuswap" title="試用宮格換版進度" iconHash="6BAB843963B49F39EB2AA4817C597DA9F9684D9B0E4A24A64DFF5EB7D0B0B75C" />
+      <Entry entity="new_gs2cleanupresource" title="試用資源清理進度" iconHash="4DEF8061185866C3EB66C93DD02516B1A92C3CFF6FBDE472838456074A8BA7D0" />
+      <Entry entity="new_gs2lifecycleincident" title="試用生命週期異常" iconHash="156E5EE2EF04046C0EDE3BE9D75D362CB7E92B3561A13470429815AC35F4E8E9" />
+    </Group>
+  </Area>
+</Navigation>

@@ -6,6 +6,7 @@
  *
  * 主要功能與流程：
  * 本檔宣告 Program。
+ * - gs2-navigation 借用本次組態與診斷，先驗證固定測試組織與參數，再由命令獨占連線、核對部署前後的導覽。
  * - 建立唯一 User Secrets 組態與 Ctrl+C 取消來源，執行一個命令後先解除事件訂閱， 再 Dispose 取消來源與組態。初始化失敗只輸出固定訊息及例外型別，不輸出原始訊息。
  * - Channel命令在語法及key通過後才建立ChannelSecretInput讀重新導向stdin，
  *   最多三十秒／16KiB，不互動回顯秘密、不建立可遺留的背景讀取。正式寫入的確認行與後續Channel秘密共用同一個30秒owner，先驗catalog／旗標才開啟。
@@ -137,6 +138,10 @@ internal static class Program
                 outputOptions: new ExceptionOutputOptions(writeExceptionLog: true, sendLine: false));
             registration = ExceptionReporting.Attach(diagnostics);
             var catalog = OrganizationCatalog.LoadDefault();
+            if (args.Length > 0 && args[0] == Gs2Navigation.Command)
+            {
+                return Gs2Navigation.Run(args, catalog, connector, output, cancellationToken);
+            }
             if (args.Length > 0 && args[0] == "platform-sql-verify-identity")
             {
                 return PlatformSqlReadOnlyCli.RunIdentityAsync(args, catalog, output, null, cancellationToken).GetAwaiter().GetResult();
